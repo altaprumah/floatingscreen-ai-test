@@ -1,0 +1,23 @@
+# Changelog
+
+Format mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/)
+dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
+
+## [Belum dirilis]
+
+## [2.0.0] - 2026-12-03
+### Ditambahkan
+- Ikon system tray (tampil/sembunyi, ganti mode, pengaturan, keluar).
+- Jendela Pengaturan: API key, model, hotkey (perekam tombol), transparansi, ukuran font, tombol **Tes koneksi**.
+- Tiga mode jawaban: Direct, Jelaskan, Terjemah.
+- Jendela bisa digeser dan di-resize; posisi dan ukuran diingat.
+- Tombol Salin, ukuran font A−/A+, animasi memproses, efek fade-in.
+- Opsi auto-copy, auto-sembunyi, dan jalan otomatis saat Windows start.
+- Cek update otomatis lewat GitHub Releases.
+- Build `.exe` tanpa terminal (`build.bat`) dan rilis otomatis lewat GitHub Actions.
+### Diubah
+- Pesan error API dibuat lebih jelas.
+- Sisa format markdown pada jawaban dibersihkan otomatis.
+
+## [1.0.0]
+- Versi awal: hotkey global, screenshot layar, jawaban Gemini di jendela melayang.

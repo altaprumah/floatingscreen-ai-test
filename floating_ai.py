@@ -1,0 +1,1093 @@
+"""
+Floating AI Assistant v2
+------------------------
+Tekan hotkey -> screenshot layar -> Gemini -> jawaban tampil di jendela melayang.
+
+Fitur v2:
+  * Ikon system tray (klik kiri = tampil/sembunyi, klik kanan = menu)
+  * Jendela Pengaturan (API key, model, hotkey, tampilan) - tanpa edit kode
+  * Mode jawaban: Direct / Jelaskan / Terjemah (klik chip mode atau hotkey)
+  * Jendela bisa digeser & diubah ukurannya, posisi/ukuran diingat
+  * Tombol Salin, ukuran font A-/A+, auto-hide, animasi memproses
+  * Bisa jalan otomatis saat Windows start, hanya 1 instance
+  * Bisa dibuild jadi .exe tanpa terminal (lihat build.bat)
+
+Jalankan dari terminal:  python floating_ai.py
+Data & log tersimpan di: %APPDATA%\\FloatingAI\\ (config.json, app.log)
+"""
+
+import ctypes
+import json
+import logging
+import os
+import queue
+import re
+import socket
+import sys
+import threading
+import time
+import tkinter as tk
+import urllib.request
+import webbrowser
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from tkinter import messagebox, ttk
+from tkinter.scrolledtext import ScrolledText
+
+import mss
+import pystray
+from google import genai
+from PIL import Image, ImageDraw, ImageFont
+from pynput import keyboard
+
+# ============================== KONSTANTA ==============================
+__version__ = "2.0.0"
+GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
+
+APP_NAME = "FloatingAI"
+APP_DIR = Path(os.environ.get("APPDATA") or (Path.home() / ".config")) / APP_NAME
+CONFIG_PATH = APP_DIR / "config.json"
+LOCK_PORT = 47653
+
+FONT = "Segoe UI"
+BG, BAR, FIELD = "#1e1e2e", "#313244", "#181825"
+FG, MUTED = "#cdd6f4", "#a6adc8"
+ACCENT, GREEN, AMBER, RED = "#89b4fa", "#a6e3a1", "#f9e2af", "#f38ba8"
+
+DEFAULTS = {
+    "api_key": "",
+    "model": "gemini-3.5-flash-lite",
+    "mode": "direct",
+    "hotkey_ask": "<ctrl>+<alt>+a",
+    "hotkey_toggle": "<ctrl>+<alt>+h",
+    "hotkey_mode": "<ctrl>+<alt>+m",
+    "hotkey_quit": "<ctrl>+<alt>+q",
+    "alpha": 0.94,
+    "font_size": 11,
+    "auto_copy": False,
+    "auto_hide_seconds": 0,
+    "autostart": False,
+    "check_updates": True,
+    "win_w": None, "win_h": None, "win_x": None, "win_y": None,
+}
+
+MODES = {
+    "direct": ("Direct", (
+        "Ini adalah screenshot layar saya. Temukan pertanyaan atau soal yang tampil "
+        "di layar, lalu berikan JAWABAN LANGSUNG saja, tanpa penjelasan, tanpa alasan, "
+        "tanpa kalimat pembuka atau penutup. Gunakan bahasa yang sama dengan soalnya. "
+        "Aturan format: "
+        "(1) pilihan ganda: tulis huruf dan isi pilihan yang benar saja, misalnya 'B. Router'; "
+        "(2) isian singkat atau hitungan: tulis hasil akhirnya saja; "
+        "(3) benar/salah atau ya/tidak: tulis satu kata jawabannya; "
+        "(4) esai: jawab padat maksimal 2-3 kalimat; "
+        "(5) jika ada beberapa soal, jawab satu baris per soal dengan nomornya. "
+        "Jika tidak ada pertanyaan yang terlihat, tulis: 'Tidak ada pertanyaan terdeteksi.'")),
+    "jelaskan": ("Jelaskan", (
+        "Ini adalah screenshot layar saya. Temukan pertanyaan atau soal yang tampil "
+        "di layar. Jawab dengan format:\nJawaban: <jawaban singkat>\n"
+        "Penjelasan: <penjelasan jelas maksimal 4 kalimat>\n"
+        "Gunakan bahasa yang sama dengan soalnya. Jika ada beberapa soal, ulangi format "
+        "untuk tiap nomor. Jika tidak ada pertanyaan, jelaskan singkat isi layar.")),
+    "terjemah": ("Terjemah", (
+        "Ini adalah screenshot layar saya. Terjemahkan SELURUH teks utama yang terlihat "
+        "(termasuk pertanyaan dan semua pilihan jawabannya) ke Bahasa Indonesia. "
+        "Pertahankan istilah teknis, perintah, singkatan, dan kode dalam bahasa aslinya "
+        "(misalnya 'show spanning-tree vlan 33', STP, VLAN). "
+        "Tulis HANYA hasil terjemahan dalam Bahasa Indonesia; JANGAN menyalin atau "
+        "menampilkan ulang teks aslinya. Jika teksnya sudah berbahasa Indonesia, "
+        "terjemahkan ke Bahasa Inggris.")),
+}
+
+events: "queue.Queue[tuple]" = queue.Queue()
+SCALE = 1.0
+
+
+def px(n: float) -> int:
+    return int(round(n * SCALE))
+
+
+NO_MD = " Tulis dengan teks biasa, tanpa format markdown (tanpa tanda ** atau # atau `)."
+
+
+def clean_markdown(text: str) -> str:
+    """Bersihkan sisa markdown agar tampil rapi di jendela teks biasa."""
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.S)
+    text = re.sub(r"__(.+?)__", r"\1", text, flags=re.S)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.M)
+    text = re.sub(r"^(\s*)[*-]\s+", r"\1• ", text, flags=re.M)
+    return text.strip()
+
+
+# ============================== LOGGING ==============================
+def setup_logging():
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(APP_DIR / "app.log", maxBytes=200_000,
+                                  backupCount=1, encoding="utf-8")
+    handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    root_log = logging.getLogger()
+    root_log.setLevel(logging.INFO)
+    root_log.addHandler(handler)
+    sys.excepthook = lambda *a: logging.error("Uncaught", exc_info=a)
+
+
+log = logging.getLogger("floatingai")
+
+
+# ============================== KONFIGURASI ==============================
+class Config:
+    def __init__(self):
+        self.data = dict(DEFAULTS)
+        self.load()
+
+    def __getitem__(self, key):
+        return self.data[key]
+
+    def __setitem__(self, key, value):
+        self.data[key] = value
+
+    def load(self):
+        try:
+            raw = json.loads(CONFIG_PATH.read_text("utf-8"))
+            self.data.update({k: v for k, v in raw.items() if k in DEFAULTS})
+        except FileNotFoundError:
+            pass
+        except Exception:  # noqa: BLE001
+            log.exception("Gagal membaca config, memakai default")
+
+    def save(self):
+        try:
+            APP_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = CONFIG_PATH.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.data, indent=2), "utf-8")
+            os.replace(tmp, CONFIG_PATH)
+        except Exception:  # noqa: BLE001
+            log.exception("Gagal menyimpan config")
+
+    def api_key(self) -> str:
+        return (self.data["api_key"] or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+
+
+# ============================== UTILITAS ==============================
+def pretty_hotkey(s: str) -> str:
+    parts = []
+    for p in s.split("+"):
+        p = p.strip("<>")
+        parts.append(p.capitalize() if len(p) > 1 else p.upper())
+    return "+".join(parts)
+
+
+def enable_dpi_awareness():
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:  # noqa: BLE001
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def acquire_single_instance():
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", LOCK_PORT))
+        s.listen(1)
+        return s
+    except OSError:
+        return None
+
+
+def set_autostart(enabled: bool):
+    """Daftarkan / hapus program dari startup Windows (registry HKCU)."""
+    if sys.platform != "win32":
+        return
+    import winreg
+    key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                         r"Software\Microsoft\Windows\CurrentVersion\Run",
+                         0, winreg.KEY_SET_VALUE)
+    try:
+        if enabled:
+            if getattr(sys, "frozen", False):
+                cmd = f'"{sys.executable}"'
+            else:
+                pyw = Path(sys.executable).with_name("pythonw.exe")
+                exe = pyw if pyw.exists() else Path(sys.executable)
+                cmd = f'"{exe}" "{Path(__file__).resolve()}"'
+            winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, cmd)
+        else:
+            try:
+                winreg.DeleteValue(key, APP_NAME)
+            except FileNotFoundError:
+                pass
+    finally:
+        winreg.CloseKey(key)
+
+
+def make_icon_image(size: int = 64) -> Image.Image:
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((1, 1, size - 2, size - 2), radius=size // 4,
+                        fill=(137, 180, 250, 255))
+    font = None
+    for name in ("segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"):
+        try:
+            font = ImageFont.truetype(name, int(size * 0.48))
+            break
+        except OSError:
+            continue
+    if font is None:
+        font = ImageFont.load_default()
+    try:
+        d.text((size / 2, size / 2), "AI", fill=(30, 30, 46, 255), font=font, anchor="mm")
+    except ValueError:
+        d.text((size * 0.3, size * 0.3), "AI", fill=(30, 30, 46, 255), font=font)
+    return img
+
+
+def make_icon_file(path: str = "icon.ico"):
+    make_icon_image(256).save(path, sizes=[(16, 16), (32, 32), (48, 48),
+                                           (64, 64), (128, 128), (256, 256)])
+
+
+def capture_screen() -> Image.Image:
+    with mss.mss() as sct:
+        shot = sct.grab(sct.monitors[1])
+        img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+    img.thumbnail((1920, 1080))
+    return img
+
+
+def friendly_error(e: Exception) -> str:
+    s = str(e)
+    low = s.lower()
+    if "API_KEY_INVALID" in s or ("api key" in low and "valid" in low):
+        return "API key tidak valid. Periksa lagi di Pengaturan (⚙)."
+    if "404" in s and "NOT_FOUND" in s:
+        return "Model tidak ditemukan atau sudah tidak tersedia.\nGanti nama model di Pengaturan (⚙)."
+    if "429" in s or "RESOURCE_EXHAUSTED" in s:
+        return "Kuota API habis atau terlalu banyak permintaan.\nTunggu sebentar lalu coba lagi."
+    if "503" in s or "UNAVAILABLE" in s or "overloaded" in low:
+        return "Server Gemini sedang sibuk. Coba lagi sebentar lagi."
+    if any(k in low for k in ("connect", "timeout", "resolve", "network", "getaddrinfo")):
+        return "Tidak bisa terhubung ke server Gemini. Periksa koneksi internet."
+    return f"Terjadi kesalahan:\n{s[:400]}"
+
+
+def parse_version(v: str) -> tuple:
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+
+
+def check_update():
+    """Kembalikan (versi_terbaru, url) jika ada rilis lebih baru di GitHub, selain itu None."""
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
+        headers={"User-Agent": APP_NAME, "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    tag = data.get("tag_name", "")
+    if tag and parse_version(tag) > parse_version(__version__):
+        return tag, data.get("html_url", f"https://github.com/{GITHUB_REPO}/releases")
+    return None
+
+
+# ============================== HOTKEY ==============================
+class Hotkeys:
+    def __init__(self):
+        self.listener = None
+
+    def apply(self, mapping: dict):
+        self.stop()
+        self.listener = keyboard.GlobalHotKeys(mapping)
+        self.listener.start()
+
+    def stop(self):
+        if self.listener:
+            try:
+                self.listener.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self.listener = None
+
+
+class HotkeyEntry(tk.Entry):
+    """Kolom perekam hotkey: klik lalu tekan kombinasi tombol."""
+    ALT_MASK = 0x20000 if sys.platform == "win32" else 0x8
+    IGNORE = {"Control_L", "Control_R", "Alt_L", "Alt_R", "Shift_L", "Shift_R",
+              "Caps_Lock", "Num_Lock", "Win_L", "Win_R", "Meta_L", "Meta_R",
+              "Super_L", "Super_R", "ISO_Level3_Shift"}
+    SPECIAL = {"space": "<space>", "Return": "<enter>", "Tab": "<tab>",
+               "Escape": "<esc>", "BackSpace": "<backspace>", "Delete": "<delete>",
+               "Insert": "<insert>", "Home": "<home>", "End": "<end>",
+               "Prior": "<page_up>", "Next": "<page_down>", "Left": "<left>",
+               "Right": "<right>", "Up": "<up>", "Down": "<down>"}
+
+    def __init__(self, master, value: str):
+        self._var = tk.StringVar()
+        super().__init__(master, textvariable=self._var, state="readonly", width=24,
+                         readonlybackground=FIELD, fg=FG, relief="flat",
+                         highlightthickness=1, highlightbackground=BAR,
+                         highlightcolor=ACCENT, font=(FONT, 10), cursor="hand2")
+        self.value = value
+        self._var.set(pretty_hotkey(value))
+        self.bind("<KeyPress>", self._on_key)
+        self.bind("<Button-1>", lambda e: self.focus_set())
+
+    def _on_key(self, e):
+        if e.keysym in self.IGNORE:
+            return "break"
+        mods = []
+        if e.state & 0x4:
+            mods.append("<ctrl>")
+        if e.state & self.ALT_MASK:
+            mods.append("<alt>")
+        if e.state & 0x1:
+            mods.append("<shift>")
+        if e.keysym in self.SPECIAL:
+            key = self.SPECIAL[e.keysym]
+        elif len(e.keysym) == 1:
+            key = e.keysym.lower()
+        elif e.keysym.upper().startswith("F") and e.keysym[1:].isdigit():
+            key = f"<{e.keysym.lower()}>"
+        else:
+            return "break"
+        if not mods:
+            old = self._var.get()
+            self._var.set("Sertakan Ctrl / Alt / Shift")
+            self.after(1000, lambda: self._var.set(old))
+            return "break"
+        self.value = "+".join(mods + [key])
+        self._var.set(pretty_hotkey(self.value))
+        return "break"
+
+
+# ============================== OVERLAY ==============================
+class Overlay:
+    MIN_W, MIN_H = 340, 190
+
+    def __init__(self, app: "App"):
+        self.app = app
+        self.win = tk.Toplevel(app.root)
+        self.win.withdraw()
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-alpha", float(app.cfg["alpha"]))
+        self.win.configure(bg=ACCENT)  # warna garis tepi 1px
+        self._drag = (0, 0)
+        self._fade_job = self._dots_job = self._hide_job = self._copy_job = None
+        self._processing = False
+        self.answer = ""
+        self.answer_ready = False
+        self._build()
+        self._place()
+        self.set_text(self.ready_text())
+        self.set_status("Siap", MUTED)
+        self.update_mode()
+
+    # ---------- bangun UI ----------
+    def _btn(self, parent, text, cmd):
+        lb = tk.Label(parent, text=text, bg=BAR, fg=MUTED, cursor="hand2",
+                      font=(FONT, 9, "bold"), padx=px(7))
+        lb.pack(side="right", pady=px(3))
+        lb.bind("<Button-1>", lambda e: cmd())
+        lb.bind("<Enter>", lambda e: lb.config(fg=FG, bg="#45475a"))
+        lb.bind("<Leave>", lambda e: lb.config(fg=MUTED, bg=BAR))
+        return lb
+
+    def _build(self):
+        inner = tk.Frame(self.win, bg=BG)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+
+        bar = tk.Frame(inner, bg=BAR)
+        bar.pack(fill="x")
+        d = px(10)
+        self.dot = tk.Canvas(bar, width=d, height=d, bg=BAR, highlightthickness=0)
+        self.dot.pack(side="left", padx=(px(10), px(6)))
+        self.dot_item = self.dot.create_oval(1, 1, d - 1, d - 1, fill=GREEN, outline="")
+        title = tk.Label(bar, text="AI Assistant", bg=BAR, fg=FG, font=(FONT, 10, "bold"))
+        title.pack(side="left", pady=px(5))
+        self.mode_lbl = tk.Label(bar, bg="#45475a", fg=ACCENT, cursor="hand2",
+                                 font=(FONT, 8, "bold"), padx=px(7), pady=px(1))
+        self.mode_lbl.pack(side="left", padx=px(8))
+        self.mode_lbl.bind("<Button-1>", lambda e: self.app.cycle_mode())
+
+        self._btn(bar, "✕", self.hide)
+        self._btn(bar, "⚙", self.app.open_settings)
+        self.copy_btn = self._btn(bar, "Salin", self.copy_answer)
+        self._btn(bar, "A+", lambda: self.change_font(+1))
+        self._btn(bar, "A−", lambda: self.change_font(-1))
+
+        for w in (bar, title, self.dot):
+            w.bind("<Button-1>", self._start_drag)
+            w.bind("<B1-Motion>", self._on_drag)
+            w.bind("<ButtonRelease-1>", lambda e: self.persist())
+
+        foot = tk.Frame(inner, bg=BG)
+        foot.pack(side="bottom", fill="x")
+        self.status = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
+        self.status.pack(side="left", padx=px(10), pady=px(3))
+        grip = tk.Label(foot, text="◢", bg=BG, fg=MUTED, cursor="size_nw_se")
+        grip.pack(side="right", padx=px(2))
+        grip.bind("<B1-Motion>", self._resize)
+        grip.bind("<ButtonRelease-1>", lambda e: self.persist())
+
+        self.text = ScrolledText(inner, wrap="word", bg=BG, fg=FG, insertbackground=FG,
+                                 relief="flat", borderwidth=0, highlightthickness=0,
+                                 padx=px(12), pady=px(10),
+                                 font=(FONT, int(self.app.cfg["font_size"])))
+        self.text.pack(fill="both", expand=True)
+
+        self.win.bind("<Enter>", lambda e: self._cancel_autohide())
+        self.win.bind("<Leave>", self._on_leave)
+
+    def _place(self):
+        c = self.app.cfg
+        sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
+        w = max(px(self.MIN_W), int(c["win_w"] or px(440)))
+        h = max(px(self.MIN_H), int(c["win_h"] or px(340)))
+        x, y = c["win_x"], c["win_y"]
+        if x is None or y is None:
+            x, y = sw - w - px(24), px(60)
+        x = min(max(0, int(x)), sw - px(80))
+        y = min(max(0, int(y)), sh - px(80))
+        self.win.geometry(f"{w}x{h}+{x}+{y}")
+
+    # ---------- drag & resize ----------
+    def _start_drag(self, e):
+        self._drag = (e.x_root - self.win.winfo_x(), e.y_root - self.win.winfo_y())
+
+    def _on_drag(self, e):
+        self.win.geometry(f"+{e.x_root - self._drag[0]}+{e.y_root - self._drag[1]}")
+
+    def _resize(self, e):
+        w = max(px(self.MIN_W), e.x_root - self.win.winfo_x())
+        h = max(px(self.MIN_H), e.y_root - self.win.winfo_y())
+        self.win.geometry(f"{w}x{h}")
+
+    def persist(self):
+        if not self.is_visible():
+            return
+        c = self.app.cfg
+        c["win_x"], c["win_y"] = self.win.winfo_x(), self.win.winfo_y()
+        c["win_w"], c["win_h"] = self.win.winfo_width(), self.win.winfo_height()
+        c.save()
+
+    # ---------- teks & status ----------
+    def ready_text(self) -> str:
+        return (f"Siap.\nTekan {pretty_hotkey(self.app.cfg['hotkey_ask'])} "
+                "untuk menganalisis layar.")
+
+    def set_text(self, content: str, color: str = FG):
+        self.text.configure(state="normal", fg=color)
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", content)
+        self.text.configure(state="disabled")
+
+    def set_status(self, msg: str, color: str = MUTED):
+        self.status.config(text=msg)
+        self.dot.itemconfig(self.dot_item, fill={MUTED: GREEN}.get(color, color))
+
+    def update_mode(self):
+        self.mode_lbl.config(text=MODES[self.app.cfg["mode"]][0] + " ▾")
+
+    def apply_config(self):
+        self.text.configure(font=(FONT, int(self.app.cfg["font_size"])))
+        if self.is_visible():
+            self.win.attributes("-alpha", float(self.app.cfg["alpha"]))
+        self.update_mode()
+        if not self.answer_ready and not self._processing:
+            self.set_text(self.ready_text())
+
+    def change_font(self, delta: int):
+        c = self.app.cfg
+        c["font_size"] = max(8, min(24, int(c["font_size"]) + delta))
+        self.text.configure(font=(FONT, c["font_size"]))
+        c.save()
+
+    # ---------- proses & jawaban ----------
+    def begin_processing(self):
+        self._processing = True
+        self.answer, self.answer_ready = "", False
+        self.set_status("Memproses…", AMBER)
+        self._tick(0)
+
+    def _tick(self, n: int):
+        if not self._processing:
+            return
+        self.set_text("Memproses layar" + "." * (n % 4), MUTED)
+        self._dots_job = self.win.after(350, self._tick, n + 1)
+
+    def show_answer(self, text: str, ok: bool, elapsed: float):
+        self._processing = False
+        if self._dots_job:
+            self.win.after_cancel(self._dots_job)
+        if ok:
+            self.answer, self.answer_ready = text, True
+            self.set_text(text)
+            self.set_status(f"Selesai · {elapsed:.1f} dtk", GREEN)
+            if self.app.cfg["auto_copy"]:
+                self.copy_answer(silent=True)
+            self._arm_autohide()
+        else:
+            self.answer, self.answer_ready = "", False
+            self.set_text(text, RED)
+            self.set_status("Gagal", RED)
+
+    def copy_answer(self, silent: bool = False):
+        if not self.answer:
+            return
+        self.app.root.clipboard_clear()
+        self.app.root.clipboard_append(self.answer)
+        self.app.root.update()
+        if not silent:
+            self.copy_btn.config(text="✓ Tersalin")
+            if self._copy_job:
+                self.win.after_cancel(self._copy_job)
+            self._copy_job = self.win.after(1200, lambda: self.copy_btn.config(text="Salin"))
+
+    # ---------- tampil / sembunyi ----------
+    def is_visible(self) -> bool:
+        return self.win.state() != "withdrawn"
+
+    def show(self):
+        if self.is_visible():
+            self.win.lift()
+            return
+        self._cancel_autohide()
+        if self._fade_job:
+            self.win.after_cancel(self._fade_job)
+        target = float(self.app.cfg["alpha"])
+        self.win.attributes("-alpha", 0.2)
+        self.win.deiconify()
+        self.win.attributes("-topmost", True)
+        self.win.lift()
+        self._fade(0.2, target)
+
+    def _fade(self, a: float, target: float):
+        a = min(target, a + 0.14)
+        self.win.attributes("-alpha", a)
+        if a < target:
+            self._fade_job = self.win.after(16, self._fade, a, target)
+
+    def hide(self, persist: bool = True):
+        if persist:
+            self.persist()
+        self._cancel_autohide()
+        if self._fade_job:
+            self.win.after_cancel(self._fade_job)
+            self._fade_job = None
+        self.win.withdraw()
+
+    def toggle(self):
+        self.hide() if self.is_visible() else self.show()
+
+    def toast(self, msg: str, ms: int = 1600):
+        self.answer, self.answer_ready = "", False
+        self.set_text(msg, ACCENT)
+        self.show()
+        self._hide_job = self.win.after(ms, lambda: self.hide(persist=False))
+
+    # ---------- auto-hide ----------
+    def _arm_autohide(self):
+        self._cancel_autohide()
+        secs = int(self.app.cfg["auto_hide_seconds"] or 0)
+        if secs > 0 and self.answer_ready:
+            self._hide_job = self.win.after(secs * 1000, lambda: self.hide(persist=False))
+
+    def _cancel_autohide(self):
+        if self._hide_job:
+            self.win.after_cancel(self._hide_job)
+            self._hide_job = None
+
+    def _on_leave(self, _e):
+        x, y = self.win.winfo_pointerxy()
+        wx, wy = self.win.winfo_rootx(), self.win.winfo_rooty()
+        inside = wx <= x < wx + self.win.winfo_width() and wy <= y < wy + self.win.winfo_height()
+        if not inside:
+            self._arm_autohide()
+
+
+# ============================== PENGATURAN ==============================
+class SettingsWindow:
+    def __init__(self, app: "App"):
+        self.app = app
+        cfg = app.cfg
+        self.win = tk.Toplevel(app.root)
+        w = self.win
+        w.title("Pengaturan — Floating AI")
+        w.configure(bg=BG)
+        w.resizable(False, False)
+        w.attributes("-topmost", True)
+        w.protocol("WM_DELETE_WINDOW", self.close)
+
+        frm = tk.Frame(w, bg=BG, padx=px(20), pady=px(16))
+        frm.pack()
+        self.frm = frm
+        self.row = 0
+
+        # --- Koneksi ---
+        self._section("KONEKSI GEMINI")
+        self.v_key = tk.StringVar(value=cfg["api_key"] or "")
+        self.e_key = self._entry(frm, self.v_key, show="•")
+        self._add("API key", self.e_key)
+        self.v_show = tk.BooleanVar(value=False)
+        self._check("Tampilkan API key", self.v_show,
+                    lambda: self.e_key.config(show="" if self.v_show.get() else "•"))
+        hint = "Belum diisi? Pakai variabel GEMINI_API_KEY jika ada. Buat key: aistudio.google.com/apikey"
+        tk.Label(frm, text=hint, bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(430),
+                 justify="left").grid(row=self.row, column=0, columnspan=2, sticky="w")
+        self.row += 1
+        self.v_model = tk.StringVar(value=cfg["model"])
+        self._add("Model", self._entry(frm, self.v_model))
+        tf = tk.Frame(frm, bg=BG)
+        tk.Button(tf, text="Tes koneksi", command=self._test, bg=BAR, fg=FG, relief="flat",
+                  activebackground="#45475a", activeforeground=FG, padx=px(10),
+                  cursor="hand2").pack(side="left")
+        self.test_lbl = tk.Label(tf, text="", bg=BG, fg=MUTED, font=(FONT, 9),
+                                 wraplength=px(300), justify="left")
+        self.test_lbl.pack(side="left", padx=px(10))
+        self._add("", tf)
+        self.v_mode = tk.StringVar(value=MODES[cfg["mode"]][0])
+        cb = ttk.Combobox(frm, textvariable=self.v_mode, state="readonly", width=22,
+                          values=[v[0] for v in MODES.values()])
+        self._add("Mode jawaban", cb)
+
+        # --- Hotkey ---
+        self._section("HOTKEY  (klik kolom, lalu tekan kombinasi tombol)")
+        self.hk = {}
+        for key, label in (("hotkey_ask", "Tanya AI"), ("hotkey_toggle", "Tampil / sembunyi"),
+                           ("hotkey_mode", "Ganti mode"), ("hotkey_quit", "Keluar")):
+            self.hk[key] = HotkeyEntry(frm, cfg[key])
+            self._add(label, self.hk[key])
+
+        # --- Tampilan ---
+        self._section("TAMPILAN")
+        self.v_alpha = tk.DoubleVar(value=float(cfg["alpha"]))
+        sc = tk.Scale(frm, from_=0.5, to=1.0, resolution=0.02, orient="horizontal",
+                      variable=self.v_alpha, bg=BG, fg=FG, troughcolor=FIELD,
+                      highlightthickness=0, length=px(220), bd=0)
+        self._add("Transparansi", sc)
+        self.v_font = tk.IntVar(value=int(cfg["font_size"]))
+        self._add("Ukuran font", self._spin(self.v_font, 8, 24))
+        self.v_hide = tk.IntVar(value=int(cfg["auto_hide_seconds"] or 0))
+        self._add("Auto-sembunyi (detik, 0 = mati)", self._spin(self.v_hide, 0, 300))
+        self.v_copy = tk.BooleanVar(value=bool(cfg["auto_copy"]))
+        self._check("Salin jawaban otomatis ke clipboard", self.v_copy)
+        self.v_auto = tk.BooleanVar(value=bool(cfg["autostart"]))
+        if sys.platform == "win32":
+            self._check("Jalankan otomatis saat Windows start", self.v_auto)
+        self.v_upd = tk.BooleanVar(value=bool(cfg["check_updates"]))
+        self._check("Cek update otomatis saat program dibuka", self.v_upd)
+        tk.Label(frm, text=f"Floating AI v{__version__}", bg=BG, fg=MUTED,
+                 font=(FONT, 8)).grid(row=self.row, column=0, columnspan=2, sticky="w")
+        self.row += 1
+
+        # --- Tombol ---
+        self.err = tk.Label(frm, text="", bg=BG, fg=RED, font=(FONT, 9), wraplength=px(430),
+                            justify="left")
+        self.err.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=(px(8), 0))
+        self.row += 1
+        bf = tk.Frame(frm, bg=BG)
+        bf.grid(row=self.row, column=0, columnspan=2, sticky="e", pady=(px(10), 0))
+        tk.Button(bf, text="Batal", command=self.close, bg=BAR, fg=FG, relief="flat",
+                  activebackground="#45475a", activeforeground=FG, padx=px(14),
+                  cursor="hand2").pack(side="left", padx=px(6))
+        tk.Button(bf, text="Simpan", command=self._save, bg=ACCENT, fg=BG, relief="flat",
+                  activebackground="#b4befe", activeforeground=BG, padx=px(18),
+                  font=(FONT, 9, "bold"), cursor="hand2").pack(side="left")
+
+        w.update_idletasks()
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        w.geometry(f"+{(sw - w.winfo_width()) // 2}+{(sh - w.winfo_height()) // 3}")
+
+    # ---------- helper widget ----------
+    def _section(self, text):
+        tk.Label(self.frm, text=text, bg=BG, fg=ACCENT, font=(FONT, 8, "bold")).grid(
+            row=self.row, column=0, columnspan=2, sticky="w", pady=(px(10), px(2)))
+        self.row += 1
+
+    def _add(self, label, widget):
+        tk.Label(self.frm, text=label, bg=BG, fg=FG, font=(FONT, 10), anchor="w").grid(
+            row=self.row, column=0, sticky="w", padx=(0, px(14)), pady=px(4))
+        widget.grid(row=self.row, column=1, sticky="w", pady=px(4))
+        self.row += 1
+
+    def _entry(self, parent, var, show=""):
+        return tk.Entry(parent, textvariable=var, show=show, width=40, bg=FIELD, fg=FG,
+                        insertbackground=FG, relief="flat", highlightthickness=1,
+                        highlightbackground=BAR, highlightcolor=ACCENT, font=(FONT, 10))
+
+    def _spin(self, var, lo, hi):
+        return tk.Spinbox(self.frm, from_=lo, to=hi, textvariable=var, width=6, bg=FIELD,
+                          fg=FG, buttonbackground=BAR, relief="flat", insertbackground=FG,
+                          highlightthickness=1, highlightbackground=BAR, font=(FONT, 10))
+
+    def _check(self, text, var, cmd=None):
+        cb = tk.Checkbutton(self.frm, text=text, variable=var, command=cmd, bg=BG, fg=FG,
+                            selectcolor=FIELD, activebackground=BG, activeforeground=FG,
+                            font=(FONT, 10), anchor="w")
+        cb.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=px(2))
+        self.row += 1
+
+    # ---------- aksi ----------
+    def _test(self):
+        key = self.v_key.get().strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+        model = self.v_model.get().strip()
+        if not key:
+            self.set_test(False, "Isi API key dulu.")
+            return
+        self.test_lbl.config(text="Menguji…", fg=AMBER)
+
+        def run():
+            try:
+                c = genai.Client(api_key=key)
+                c.models.generate_content(model=model, contents="Balas hanya dengan satu kata: OK")
+                events.put(("test_result", True, "Terhubung ✓"))
+            except Exception as e:  # noqa: BLE001
+                log.exception("Tes koneksi gagal")
+                events.put(("test_result", False, friendly_error(e)))
+        threading.Thread(target=run, daemon=True).start()
+
+    def set_test(self, ok: bool, msg: str):
+        self.test_lbl.config(text=msg, fg=GREEN if ok else RED)
+
+    def _save(self):
+        hk = {k: e.value for k, e in self.hk.items()}
+        if len(set(hk.values())) < len(hk):
+            self.err.config(text="Hotkey tidak boleh sama satu dengan yang lain.")
+            return
+        for v in hk.values():
+            try:
+                keyboard.HotKey.parse(v)
+            except Exception:  # noqa: BLE001
+                self.err.config(text=f"Hotkey tidak valid: {pretty_hotkey(v)}")
+                return
+        model = self.v_model.get().strip()
+        if not model:
+            self.err.config(text="Nama model tidak boleh kosong.")
+            return
+
+        cfg = self.app.cfg
+        mode_key = next((k for k, v in MODES.items() if v[0] == self.v_mode.get()), "direct")
+        cfg["api_key"] = self.v_key.get().strip()
+        cfg["model"] = model
+        cfg["mode"] = mode_key
+        cfg["alpha"] = round(float(self.v_alpha.get()), 2)
+        try:
+            cfg["font_size"] = max(8, min(24, int(self.v_font.get())))
+            cfg["auto_hide_seconds"] = max(0, int(self.v_hide.get()))
+        except (tk.TclError, ValueError):
+            self.err.config(text="Ukuran font / auto-sembunyi harus berupa angka.")
+            return
+        cfg["auto_copy"] = bool(self.v_copy.get())
+        cfg["check_updates"] = bool(self.v_upd.get())
+        cfg.data.update(hk)
+
+        if sys.platform == "win32" and bool(self.v_auto.get()) != bool(cfg["autostart"]):
+            try:
+                set_autostart(bool(self.v_auto.get()))
+                cfg["autostart"] = bool(self.v_auto.get())
+            except Exception:  # noqa: BLE001
+                log.exception("Gagal mengatur autostart")
+        cfg.save()
+        self.app.after_settings_change()
+        self.close()
+
+    def close(self):
+        self.app.settings = None
+        self.win.destroy()
+
+
+# ============================== APLIKASI ==============================
+class App:
+    def __init__(self):
+        global SCALE
+        self.cfg = Config()
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.root.report_callback_exception = lambda *a: log.error("Tk error", exc_info=a)
+        SCALE = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+        self.busy = False
+        self.quitting = False
+        self.settings = None
+        self._style()
+
+        self.overlay = Overlay(self)
+        self.hotkeys = Hotkeys()
+        self.apply_hotkeys()
+        self.tray = self._make_tray()
+
+        self.root.after(80, self.poll)
+        if not self.cfg.api_key():
+            self.root.after(500, self.open_settings)
+        else:
+            self.root.after(1200, self._startup_notice)
+        if self.cfg["check_updates"]:
+            self.root.after(4000, lambda: self.check_updates(manual=False))
+
+    def _style(self):
+        st = ttk.Style(self.root)
+        try:
+            st.theme_use("clam")
+        except tk.TclError:
+            pass
+        st.configure("TCombobox", fieldbackground=FIELD, background=BAR, foreground=FG,
+                     arrowcolor=FG, bordercolor=BAR, lightcolor=BAR, darkcolor=BAR)
+        st.map("TCombobox", fieldbackground=[("readonly", FIELD)],
+               foreground=[("readonly", FG)], selectbackground=[("readonly", FIELD)],
+               selectforeground=[("readonly", FG)])
+        self.root.option_add("*TCombobox*Listbox.background", FIELD)
+        self.root.option_add("*TCombobox*Listbox.foreground", FG)
+        self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", BG)
+
+    # ---------- hotkey ----------
+    def _hotkey_mapping(self, source) -> dict:
+        def put(*ev):
+            return lambda: events.put(ev)
+        return {
+            source["hotkey_ask"]: put("ask"),
+            source["hotkey_toggle"]: put("toggle"),
+            source["hotkey_mode"]: put("cycle_mode"),
+            source["hotkey_quit"]: put("quit"),
+        }
+
+    def apply_hotkeys(self):
+        try:
+            mapping = self._hotkey_mapping(self.cfg)
+            if len(mapping) < 4:
+                raise ValueError("hotkey ganda")
+            self.hotkeys.apply(mapping)
+        except Exception:  # noqa: BLE001
+            log.exception("Hotkey tidak valid, kembali ke default")
+            for k in ("hotkey_ask", "hotkey_toggle", "hotkey_mode", "hotkey_quit"):
+                self.cfg[k] = DEFAULTS[k]
+            self.cfg.save()
+            self.hotkeys.apply(self._hotkey_mapping(self.cfg))
+
+    # ---------- tray ----------
+    def _make_tray(self):
+        def put(*ev):
+            return lambda: events.put(ev)
+
+        def mode_item(k, name):
+            return pystray.MenuItem(name, put("set_mode", k),
+                                    checked=lambda item: self.cfg["mode"] == k, radio=True)
+
+        menu = pystray.Menu(
+            pystray.MenuItem("Tanya sekarang", put("ask")),
+            pystray.MenuItem("Tampilkan / sembunyikan", put("toggle"), default=True),
+            pystray.MenuItem("Mode", pystray.Menu(*[mode_item(k, v[0]) for k, v in MODES.items()])),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Pengaturan…", put("settings")),
+            pystray.MenuItem("Cek update…", put("check_update")),
+            pystray.MenuItem("Mulai bersama Windows", put("autostart"),
+                             checked=lambda item: bool(self.cfg["autostart"]),
+                             visible=sys.platform == "win32"),
+            pystray.MenuItem("Keluar", put("quit")),
+        )
+        icon = pystray.Icon(APP_NAME, make_icon_image(64), f"Floating AI v{__version__}", menu)
+        try:
+            icon.run_detached()
+        except Exception:  # noqa: BLE001
+            log.exception("Tray gagal dijalankan")
+        return icon
+
+    def _notify(self, msg: str):
+        try:
+            self.tray.notify(msg, "Floating AI")
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _startup_notice(self):
+        self._notify(f"Berjalan di system tray. Tekan "
+                     f"{pretty_hotkey(self.cfg['hotkey_ask'])} untuk bertanya.")
+
+    def check_updates(self, manual: bool = False):
+        if "USERNAME" in GITHUB_REPO:
+            if manual:
+                self._notify("Alamat repo GitHub belum diatur (GITHUB_REPO di floating_ai.py).")
+            return
+
+        def run():
+            try:
+                events.put(("update_result", check_update(), manual))
+            except Exception:  # noqa: BLE001
+                log.exception("Cek update gagal")
+                events.put(("update_result", "error", manual))
+        threading.Thread(target=run, daemon=True).start()
+
+    def on_update_result(self, res, manual: bool):
+        if res == "error":
+            if manual:
+                self._notify("Gagal memeriksa update. Periksa koneksi internet.")
+        elif res:
+            tag, url = res
+            self._notify(f"Versi {tag} tersedia. Buka ikon tray → Cek update… untuk mengunduh.")
+            if manual:
+                webbrowser.open(url)
+        elif manual:
+            self._notify(f"Kamu sudah memakai versi terbaru (v{__version__}).")
+
+    # ---------- loop event ----------
+    def poll(self):
+        try:
+            while True:
+                self.handle(events.get_nowait())
+        except queue.Empty:
+            pass
+        except Exception:  # noqa: BLE001
+            log.exception("Error saat memproses event")
+        if not self.quitting:
+            self.root.after(80, self.poll)
+
+    def handle(self, ev: tuple):
+        kind = ev[0]
+        if kind == "ask":
+            self.start_ask()
+        elif kind == "toggle":
+            self.overlay.toggle()
+        elif kind == "cycle_mode":
+            self.cycle_mode()
+        elif kind == "set_mode":
+            self.set_mode(ev[1])
+        elif kind == "settings":
+            self.open_settings()
+        elif kind == "autostart":
+            self.toggle_autostart()
+        elif kind == "answer":
+            self.busy = False
+            self.overlay.show_answer(*ev[1:])
+            self.overlay.show()
+        elif kind == "check_update":
+            self.check_updates(manual=True)
+        elif kind == "update_result":
+            self.on_update_result(*ev[1:])
+        elif kind == "test_result":
+            if self.settings:
+                self.settings.set_test(ev[1], ev[2])
+        elif kind == "quit":
+            self.quit()
+
+    # ---------- aksi ----------
+    def start_ask(self):
+        if self.busy:
+            return
+        key = self.cfg.api_key()
+        if not key:
+            self.overlay.show()
+            self.overlay.show_answer("API key belum diisi.\nBuka Pengaturan (⚙) untuk mengisinya.",
+                                     False, 0)
+            self.open_settings()
+            return
+        self.busy = True
+        self.overlay.hide(persist=False)   # sembunyikan agar tidak ikut ter-screenshot
+        self.root.update()
+        time.sleep(0.2)
+        try:
+            img = capture_screen()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Screenshot gagal")
+            self.busy = False
+            self.overlay.show()
+            self.overlay.show_answer(f"Gagal mengambil screenshot:\n{e}", False, 0)
+            return
+        self.overlay.begin_processing()
+        self.overlay.show()
+        prompt = MODES[self.cfg["mode"]][1] + NO_MD
+        threading.Thread(target=self._worker, daemon=True,
+                         args=(img, key, self.cfg["model"], prompt)).start()
+
+    def _worker(self, img, key, model, prompt):
+        t0 = time.time()
+        try:
+            client = genai.Client(api_key=key)
+            resp = client.models.generate_content(model=model, contents=[img, prompt])
+            text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
+            events.put(("answer", text, True, time.time() - t0))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Panggilan Gemini gagal")
+            events.put(("answer", friendly_error(e), False, time.time() - t0))
+
+    def cycle_mode(self):
+        keys = list(MODES)
+        self.set_mode(keys[(keys.index(self.cfg["mode"]) + 1) % len(keys)])
+
+    def set_mode(self, key: str):
+        if key not in MODES:
+            return
+        self.cfg["mode"] = key
+        self.cfg.save()
+        self.overlay.update_mode()
+        try:
+            self.tray.update_menu()
+        except Exception:  # noqa: BLE001
+            pass
+        name = MODES[key][0]
+        if self.overlay.is_visible():
+            self.overlay.set_status(f"Mode: {name}", ACCENT)
+        else:
+            self.overlay.toast(f"Mode: {name}")
+
+    def open_settings(self):
+        if self.settings:
+            self.settings.win.lift()
+            return
+        self.settings = SettingsWindow(self)
+
+    def after_settings_change(self):
+        self.overlay.apply_config()
+        self.apply_hotkeys()
+        try:
+            self.tray.update_menu()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def toggle_autostart(self):
+        new = not self.cfg["autostart"]
+        try:
+            set_autostart(new)
+            self.cfg["autostart"] = new
+            self.cfg.save()
+        except Exception:  # noqa: BLE001
+            log.exception("Gagal mengatur autostart")
+
+    def quit(self):
+        self.quitting = True
+        try:
+            self.overlay.persist()
+            self.cfg.save()
+            self.hotkeys.stop()
+            self.tray.stop()
+        finally:
+            self.root.destroy()
+
+    def run(self):
+        self.root.mainloop()
+
+
+def main():
+    if "--make-icon" in sys.argv:
+        make_icon_file()
+        return
+    setup_logging()
+    enable_dpi_awareness()
+    lock = acquire_single_instance()
+    if lock is None:
+        r = tk.Tk()
+        r.withdraw()
+        messagebox.showinfo("Floating AI", "Floating AI sudah berjalan.\nCek ikon di system tray.")
+        return
+    try:
+        App().run()
+    except Exception:  # noqa: BLE001
+        log.exception("Fatal")
+        raise
+    finally:
+        lock.close()
+
+
+if __name__ == "__main__":
+    main()

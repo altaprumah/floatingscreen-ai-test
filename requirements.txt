@@ -1,0 +1,6 @@
+google-genai>=3.7
+pynput>=1.8
+mss>=10
+pillow>=10
+pystray>=0.19
+# Untuk membangun .exe (opsional): pip install pyinstaller
