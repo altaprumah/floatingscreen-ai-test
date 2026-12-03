@@ -43,7 +43,7 @@ from pynput import keyboard
 import converters as cv
 
 # ============================== KONSTANTA ==============================
-__version__ = "2.2.0"
+__version__ = "2.2.1"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -1117,12 +1117,51 @@ class SettingsWindow:
         w = self.win
         w.title("Pengaturan — Floating AI")
         w.configure(bg=BG)
-        w.resizable(False, False)
+        w.resizable(False, True)
         w.attributes("-topmost", True)
         w.protocol("WM_DELETE_WINDOW", self.close)
 
-        frm = tk.Frame(w, bg=BG, padx=px(20), pady=px(16))
-        frm.pack()
+        # Ukuran kotak yang tidak melebihi layar; isinya bisa di-scroll
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        W, H = px(580), min(px(580), int(sh * 0.85))
+        w.geometry(f"{W}x{H}+{(sw - W) // 2}+{max(0, (sh - H) // 3)}")
+        w.minsize(W, min(px(320), H))
+        w.maxsize(W, sh)
+
+        # Footer tetap: pesan error + tombol Simpan/Batal selalu terlihat
+        footer = tk.Frame(w, bg=BG)
+        footer.pack(side="bottom", fill="x")
+        tk.Frame(footer, bg=BAR, height=1).pack(fill="x")
+        self.err = tk.Label(footer, text="", bg=BG, fg=RED, font=(FONT, 9), anchor="w",
+                            justify="left", wraplength=px(540))
+        self.err.pack(fill="x", padx=px(20), pady=(px(6), 0))
+        bf = tk.Frame(footer, bg=BG)
+        bf.pack(fill="x", padx=px(20), pady=px(10))
+        tk.Button(bf, text="Simpan", command=self._save, bg=ACCENT, fg=BG, relief="flat",
+                  activebackground="#b4befe", activeforeground=BG, padx=px(22),
+                  font=(FONT, 10, "bold"), cursor="hand2").pack(side="right")
+        tk.Button(bf, text="Batal", command=self.close, bg=BAR, fg=FG, relief="flat",
+                  activebackground="#45475a", activeforeground=FG, padx=px(16),
+                  font=(FONT, 10), cursor="hand2").pack(side="right", padx=px(8))
+
+        # Area isi yang bisa di-scroll
+        body = tk.Frame(w, bg=BG)
+        body.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(body, bg=BG, highlightthickness=0, bd=0,
+                                yscrollincrement=px(30))
+        vbar = tk.Scrollbar(body, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=vbar.set)
+        vbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+        frm = tk.Frame(self.canvas, bg=BG, padx=px(20), pady=px(12))
+        win_id = self.canvas.create_window((0, 0), window=frm, anchor="nw")
+        frm.bind("<Configure>",
+                 lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>",
+                         lambda e: self.canvas.itemconfigure(win_id, width=e.width))
+        w.bind("<MouseWheel>", self._on_wheel)
+        w.bind("<Button-4>", lambda e: self._scroll(-1))
+        w.bind("<Button-5>", lambda e: self._scroll(1))
         self.frm = frm
         self.row = 0
 
@@ -1186,23 +1225,25 @@ class SettingsWindow:
                  font=(FONT, 8)).grid(row=self.row, column=0, columnspan=2, sticky="w")
         self.row += 1
 
-        # --- Tombol ---
-        self.err = tk.Label(frm, text="", bg=BG, fg=RED, font=(FONT, 9), wraplength=px(430),
-                            justify="left")
-        self.err.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=(px(8), 0))
-        self.row += 1
-        bf = tk.Frame(frm, bg=BG)
-        bf.grid(row=self.row, column=0, columnspan=2, sticky="e", pady=(px(10), 0))
-        tk.Button(bf, text="Batal", command=self.close, bg=BAR, fg=FG, relief="flat",
-                  activebackground="#45475a", activeforeground=FG, padx=px(14),
-                  cursor="hand2").pack(side="left", padx=px(6))
-        tk.Button(bf, text="Simpan", command=self._save, bg=ACCENT, fg=BG, relief="flat",
-                  activebackground="#b4befe", activeforeground=BG, padx=px(18),
-                  font=(FONT, 9, "bold"), cursor="hand2").pack(side="left")
+        self._guard_wheel(frm)
 
-        w.update_idletasks()
-        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
-        w.geometry(f"+{(sw - w.winfo_width()) // 2}+{(sh - w.winfo_height()) // 3}")
+    # ---------- scroll ----------
+    def _scroll(self, units: int):
+        if self.frm.winfo_reqheight() > self.canvas.winfo_height():
+            self.canvas.yview_scroll(units, "units")
+
+    def _on_wheel(self, e):
+        step = max(1, abs(e.delta) // 120) if e.delta else 1
+        self._scroll(-step if e.delta > 0 else step)
+
+    def _guard_wheel(self, parent):
+        """Roda mouse di atas dropdown/spinbox/slider menggulung halaman, bukan mengubah nilainya."""
+        for ch in parent.winfo_children():
+            if isinstance(ch, (ttk.Combobox, tk.Spinbox, tk.Scale)):
+                ch.bind("<MouseWheel>", lambda e: (self._on_wheel(e), "break")[1])
+                ch.bind("<Button-4>", lambda e: (self._scroll(-1), "break")[1])
+                ch.bind("<Button-5>", lambda e: (self._scroll(1), "break")[1])
+            self._guard_wheel(ch)
 
     # ---------- helper widget ----------
     def _section(self, text):
@@ -1217,7 +1258,7 @@ class SettingsWindow:
         self.row += 1
 
     def _entry(self, parent, var, show=""):
-        return tk.Entry(parent, textvariable=var, show=show, width=40, bg=FIELD, fg=FG,
+        return tk.Entry(parent, textvariable=var, show=show, width=34, bg=FIELD, fg=FG,
                         insertbackground=FG, relief="flat", highlightthickness=1,
                         highlightbackground=BAR, highlightcolor=ACCENT, font=(FONT, 10))
 
@@ -1554,6 +1595,9 @@ class App:
         try:
             client = genai.Client(api_key=key)
             chat = client.chats.create(model=model)
+            # Jaga klien tetap hidup selama chat dipakai. Tanpa ini, klien dibuang
+            # begitu fungsi selesai dan pertanyaan lanjutan gagal: "client has been closed".
+            chat._floating_client = client
             resp = chat.send_message([img, prompt])
             text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
             events.put(("answer", text, True, time.time() - t0, chat))

@@ -5,6 +5,13 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [2.2.1] - 2026-12-04
+### Diperbaiki
+- **Pertanyaan lanjutan selalu gagal** dengan pesan "Cannot send a request, as the client has been closed". Koneksi Gemini tertutup begitu jawaban pertama selesai; kini koneksi dijaga tetap hidup selama chat dipakai.
+### Diubah
+- Jendela Pengaturan kini berbentuk kotak yang bisa di-scroll (roda mouse atau scrollbar), dengan tombol **Simpan** dan **Batal** yang selalu terlihat di bagian bawah.
+- Roda mouse di atas dropdown, kolom angka, dan slider menggulung halaman, bukan mengubah nilainya.
+
 ## [2.2.0] - 2026-12-03
 ### Ditambahkan
 - **Toolbar bergambar** di bawah title bar: Scan layar, Scan area, Konversi (ikon digambar lewat kode, tanpa file gambar tambahan).
