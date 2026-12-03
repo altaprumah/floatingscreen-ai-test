@@ -1,0 +1,51 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Pastikan tag sama dengan __version__
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          VER=$(python -c "import re; print(re.search(r'__version__ = \"([^\"]+)\"', open('floating_ai.py', encoding='utf-8').read()).group(1))")
+          echo "Versi di kode: $VER | tag: $GITHUB_REF_NAME"
+          test "v$VER" = "$GITHUB_REF_NAME"
+
+      - name: Build FloatingAI.exe
+        shell: cmd
+        run: build.bat
+
+      - name: Buat checksum SHA256
+        shell: pwsh
+        run: |
+          $h = (Get-FileHash dist\FloatingAI.exe -Algorithm SHA256).Hash
+          "$h  FloatingAI.exe" | Out-File -Encoding ascii dist\FloatingAI.exe.sha256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FloatingAI-windows
+          path: dist/FloatingAI.exe
+
+      - name: Publikasikan Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/FloatingAI.exe
+            dist/FloatingAI.exe.sha256.txt
+          generate_release_notes: true
