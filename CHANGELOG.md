@@ -5,6 +5,16 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [2.2.0] - 2026-12-03
+### Ditambahkan
+- **Toolbar bergambar** di bawah title bar: Scan layar, Scan area, Konversi (ikon digambar lewat kode, tanpa file gambar tambahan).
+- **Converter file ke Markdown** dengan seret & lepas atau pilih file: PDF, DOCX, PPTX, XLSX, CSV/TSV, JSON, TXT (lokal), serta gambar dan PDF scan (lewat Gemini).
+- Konversi banyak file sekaligus, tombol Salin / Simpan .md, dan opsi simpan otomatis di samping file asli.
+- Hotkey baru `Ctrl+Alt+C` dan menu tray "Converter file…".
+### Diubah
+- Logika konversi dipisah ke `converters.py`. Dependensi baru: pypdf, python-docx, python-pptx, openpyxl, tkinterdnd2.
+- `build.bat` memasang dependensi dari `requirements.txt`.
+
 ## [2.1.0] - 2026-12-03
 ### Ditambahkan
 - **Pilih area layar** (`Ctrl+Alt+S` / menu tray): seret untuk memilih bagian layar yang dikirim ke AI.

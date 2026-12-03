@@ -31,7 +31,7 @@ import urllib.request
 import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
 import mss
@@ -40,9 +40,11 @@ from google import genai
 from PIL import Image, ImageDraw, ImageFont
 from pynput import keyboard
 
+import converters as cv
+
 # ============================== KONSTANTA ==============================
-__version__ = "2.1.0"
-# Ganti USERNAME dengan username GitHub kamu agar fitur "Cek update" aktif.
+__version__ = "2.2.0"
+# Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
 APP_NAME = "FloatingAI"
@@ -63,6 +65,8 @@ DEFAULTS = {
     "hotkey_toggle": "<ctrl>+<alt>+h",
     "hotkey_mode": "<ctrl>+<alt>+m",
     "hotkey_area": "<ctrl>+<alt>+s",
+    "hotkey_convert": "<ctrl>+<alt>+c",
+    "convert_autosave": False,
     "hotkey_quit": "<ctrl>+<alt>+q",
     "alpha": 0.94,
     "font_size": 11,
@@ -260,6 +264,60 @@ def make_icon_file(path: str = "icon.ico"):
                                            (64, 64), (128, 128), (256, 256)])
 
 
+def _draw_icon(kind: str, color: str, size: int) -> Image.Image:
+    """Gambar ikon sederhana lewat kode (supersampling agar tepinya halus)."""
+    K = 4
+    S = 96 * K
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+
+    def pts(*p):
+        return [(x * K, y * K) for x, y in p]
+
+    def line(*p, w=7):
+        d.line(pts(*p), fill=color, width=w * K, joint="curve")
+
+    def poly(*p):
+        d.polygon(pts(*p), fill=color)
+
+    if kind == "scan":          # bingkai bidik + kilau
+        m, L = 10, 26
+        for sx, sy in ((m, m), (96 - m, m), (m, 96 - m), (96 - m, 96 - m)):
+            dx = 1 if sx < 48 else -1
+            dy = 1 if sy < 48 else -1
+            line((sx, sy + dy * L), (sx, sy), (sx + dx * L, sy))
+        poly((48, 26), (55, 41), (70, 48), (55, 55), (48, 70), (41, 55), (26, 48), (41, 41))
+    elif kind == "area":        # kotak putus-putus + kursor
+        x0, y0, x1, y1 = 12, 16, 84, 68
+        for x in range(x0, x1, 16):
+            line((x, y0), (min(x + 9, x1), y0), w=6)
+            line((x, y1), (min(x + 9, x1), y1), w=6)
+        for y in range(y0, y1, 16):
+            line((x0, y), (x0, min(y + 9, y1)), w=6)
+            line((x1, y), (x1, min(y + 9, y1)), w=6)
+        poly((50, 44), (50, 88), (61, 78), (69, 92), (77, 88), (69, 74), (83, 74))
+    elif kind == "convert":     # dua panah berlawanan
+        line((14, 34), (66, 34), w=8)
+        poly((64, 18), (88, 34), (64, 50))
+        line((82, 64), (30, 64), w=8)
+        poly((32, 48), (8, 64), (32, 80))
+    elif kind == "drop":        # panah turun ke nampan
+        line((48, 10), (48, 52), w=10)
+        poly((26, 42), (48, 68), (70, 42))
+        line((16, 60), (16, 84), (80, 84), (80, 60), w=8)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+def make_tool_icons(size: int) -> dict:
+    """Ikon toolbar: tiap tool punya versi normal dan hover."""
+    from PIL import ImageTk
+    icons = {k: (ImageTk.PhotoImage(_draw_icon(k, ACCENT, size)),
+                 ImageTk.PhotoImage(_draw_icon(k, FG, size)))
+             for k in ("scan", "area", "convert")}
+    icons["drop"] = ImageTk.PhotoImage(_draw_icon("drop", MUTED, int(size * 1.4)))
+    return icons
+
+
 def grab_screen() -> Image.Image:
     """Screenshot monitor utama dalam resolusi asli."""
     with mss.mss() as sct:
@@ -445,6 +503,227 @@ class AreaSelector:
         self.app.root.after(30, lambda: self.on_done(box))
 
 
+# ============================== CONVERTER ==============================
+class ConverterPanel(tk.Frame):
+    """Seret-lepas file (atau klik untuk memilih) -> Markdown."""
+
+    def __init__(self, master, app: "App", drop_icon):
+        super().__init__(master, bg=BG)
+        self.app = app
+        self.drop_icon = drop_icon
+        self.full_text = ""
+        self.results = []
+        self.skipped = 0
+        self.zone_color = MUTED
+        self.dnd_ok = False
+
+        self.zone = tk.Canvas(self, height=px(112), bg=BG, highlightthickness=0, cursor="hand2")
+        self.zone.pack(fill="x", padx=px(10), pady=(px(8), px(4)))
+        self.zone.bind("<Configure>", lambda e: self._draw_zone())
+        self.zone.bind("<Button-1>", lambda e: self.pick())
+        self.zone.bind("<Enter>", lambda e: self._set_zone(ACCENT))
+        self.zone.bind("<Leave>", lambda e: self._set_zone(MUTED))
+
+        opts = tk.Frame(self, bg=BG)
+        opts.pack(fill="x", padx=px(10))
+        self.v_ai = tk.BooleanVar(value=False)
+        self.v_save = tk.BooleanVar(value=bool(app.cfg["convert_autosave"]))
+        for text, var in (("Pakai AI (PDF scan / hasil lebih rapi)", self.v_ai),
+                          ("Simpan otomatis di samping file asli", self.v_save)):
+            tk.Checkbutton(opts, text=text, variable=var, bg=BG, fg=FG, selectcolor=FIELD,
+                           activebackground=BG, activeforeground=FG, font=(FONT, 9),
+                           anchor="w").pack(anchor="w")
+
+        self.status = tk.Label(self, bg=BG, fg=MUTED, font=(FONT, 9), anchor="w",
+                               justify="left", wraplength=px(380))
+        self.status.pack(fill="x", padx=px(10), pady=(px(4), 0))
+        self.bind("<Configure>",
+                  lambda e: self.status.config(wraplength=max(120, e.width - px(24))))
+
+        act = tk.Frame(self, bg=BG)
+        act.pack(side="bottom", fill="x", padx=px(10), pady=(0, px(6)))
+        for text, cmd in (("Salin", self.copy), ("Simpan .md…", self.save),
+                          ("Bersihkan", self.clear)):
+            b = tk.Label(act, text=text, bg=BAR, fg=FG, cursor="hand2", font=(FONT, 9, "bold"),
+                         padx=px(10), pady=px(4))
+            b.pack(side="left", padx=(0, px(6)))
+            b.bind("<Button-1>", lambda e, c=cmd: c())
+            b.bind("<Enter>", lambda e, w=b: w.config(bg="#45475a"))
+            b.bind("<Leave>", lambda e, w=b: w.config(bg=BAR))
+
+        self.text = ScrolledText(self, wrap="word", bg=FIELD, fg=FG, relief="flat",
+                                 borderwidth=0, highlightthickness=0, padx=px(8), pady=px(6),
+                                 font=("Consolas", 10), height=4)
+        self.text.pack(fill="both", expand=True, padx=px(10), pady=px(4))
+        self.text.configure(state="disabled")
+
+        if getattr(app, "dnd", False):
+            try:
+                from tkinterdnd2 import DND_FILES
+                for w in (self, self.zone, self.text):
+                    w.drop_target_register(DND_FILES)
+                    w.dnd_bind("<<Drop>>", self._on_drop)
+                    w.dnd_bind("<<DropEnter>>", self._on_enter)
+                    w.dnd_bind("<<DropLeave>>", self._on_leave)
+                self.dnd_ok = True
+            except Exception:  # noqa: BLE001
+                log.exception("Registrasi drag & drop gagal")
+        self.set_status(self._idle(), MUTED)
+
+    # ---------- tampilan ----------
+    def _idle(self) -> str:
+        return ("PDF, Word, PowerPoint, Excel, CSV, JSON diproses di komputer ini. "
+                "Gambar dan PDF scan diproses lewat AI (butuh API key).")
+
+    def _set_zone(self, color: str):
+        self.zone_color = color
+        self._draw_zone()
+
+    def _draw_zone(self):
+        c = self.zone
+        c.delete("all")
+        w, h = c.winfo_width(), c.winfo_height()
+        if w < 30 or h < 30:
+            return
+        c.create_rectangle(3, 3, w - 3, h - 3, outline=self.zone_color, dash=(5, 4), width=2)
+        c.create_image(w // 2, h // 2 - px(22), image=self.drop_icon)
+        hint = ("Seret file ke sini, atau klik untuk memilih" if self.dnd_ok
+                else "Klik untuk memilih file")
+        c.create_text(w // 2, h // 2 + px(16), text=hint, fill=FG, font=(FONT, 10, "bold"))
+        c.create_text(w // 2, h // 2 + px(36), fill=MUTED, font=(FONT, 8),
+                      text="PDF · Word · PowerPoint · Excel · CSV · JSON · gambar")
+
+    def set_status(self, msg: str, color: str = MUTED):
+        self.status.config(text=msg, fg=color)
+
+    def _set_text(self, content: str):
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", content)
+        self.text.configure(state="disabled")
+
+    # ---------- masukan file ----------
+    def _on_enter(self, e):
+        self._set_zone(ACCENT)
+        return e.action
+
+    def _on_leave(self, e):
+        self._set_zone(MUTED)
+        return e.action
+
+    def _on_drop(self, e):
+        self._set_zone(MUTED)
+        self.handle_files(list(self.tk.splitlist(e.data)))
+        return e.action
+
+    def pick(self):
+        top = self.winfo_toplevel()
+        top.attributes("-topmost", False)
+        try:
+            paths = filedialog.askopenfilenames(
+                parent=top, title="Pilih file untuk dikonversi",
+                filetypes=[("Dokumen & gambar", cv.DIALOG_PATTERN), ("Semua file", "*.*")])
+        finally:
+            top.attributes("-topmost", True)
+        if paths:
+            self.handle_files(list(paths))
+
+    def handle_files(self, paths):
+        files = [Path(p) for p in paths if Path(p).is_file()]
+        ok = [p for p in files if p.suffix.lower() in cv.SUPPORTED]
+        skipped = len(paths) - len(ok)
+        if not ok:
+            self.set_status("Format belum didukung. Coba PDF, Word, PowerPoint, Excel, "
+                            "CSV, JSON, atau gambar.", RED)
+            return
+        self.app.convert_files(ok, self.v_ai.get(), self.v_save.get(), skipped)
+
+    # ---------- proses & hasil ----------
+    def begin(self, n: int, skipped: int = 0):
+        self.skipped = skipped
+        self.full_text = ""
+        self.results = []
+        self._set_text("")
+        self.set_status(f"Mengonversi {n} file…", AMBER)
+
+    def show_results(self, results, took: float):
+        self.results = results
+        ok = [r for r in results if r[1] is not None]
+        bad = [r for r in results if r[1] is None]
+        if len(results) == 1:
+            p, md, err, _ = results[0]
+            full = md or ""
+            preview = md if md is not None else f"Gagal mengonversi {p.name}:\n{err}"
+        else:
+            full = "\n\n---\n\n".join(f"# {p.name}\n\n{md}" for p, md, _, _ in ok)
+            preview = full
+            if bad:
+                errs = "\n".join(f"⚠ {p.name}: {err}" for p, _, err, _ in bad)
+                preview = (preview + "\n\n---\n\n" if preview else "") + errs
+        self.full_text = full
+        limit = 200_000
+        self._set_text(preview if len(preview) <= limit else
+                       preview[:limit] + "\n\n… (pratinjau dipotong; Salin/Simpan memakai teks lengkap)")
+
+        parts = [f"✓ {len(ok)} file selesai"] if ok else []
+        if bad:
+            parts.append(f"{len(bad)} gagal")
+        if self.skipped:
+            parts.append(f"{self.skipped} dilewati (format tidak didukung)")
+        parts.append(f"{took:.1f} dtk")
+        saved = [r[3] for r in ok if r[3]]
+        if len(saved) == 1:
+            parts.append(f"disimpan: {saved[0].name}")
+        elif saved:
+            parts.append("file .md disimpan di samping file asli")
+        color = GREEN if ok and not bad else (AMBER if ok else RED)
+        self.set_status(" · ".join(parts), color)
+
+    # ---------- aksi ----------
+    def copy(self):
+        if not self.full_text:
+            self.set_status("Belum ada hasil untuk disalin.", AMBER)
+            return
+        self.app.root.clipboard_clear()
+        self.app.root.clipboard_append(self.full_text)
+        self.app.root.update()
+        self.set_status("Markdown tersalin ke clipboard ✓", GREEN)
+
+    def save(self):
+        ok = [r for r in self.results if r[1] is not None]
+        if not ok:
+            self.set_status("Belum ada hasil untuk disimpan.", AMBER)
+            return
+        top = self.winfo_toplevel()
+        top.attributes("-topmost", False)
+        try:
+            if len(ok) == 1:
+                p, md = ok[0][0], ok[0][1]
+                target = filedialog.asksaveasfilename(
+                    parent=top, title="Simpan Markdown", initialdir=str(p.parent),
+                    initialfile=p.stem + ".md", defaultextension=".md",
+                    filetypes=[("Markdown", "*.md"), ("Semua file", "*.*")])
+                if target:
+                    Path(target).write_text(md, encoding="utf-8")
+                    self.set_status(f"Tersimpan: {target}", GREEN)
+            else:
+                folder = filedialog.askdirectory(parent=top, title="Pilih folder tujuan")
+                if folder:
+                    for p, md, _, _ in ok:
+                        cv.write_md(p, md, folder)
+                    self.set_status(f"{len(ok)} file .md tersimpan di {folder}", GREEN)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Gagal menyimpan hasil konversi")
+            self.set_status(f"Gagal menyimpan: {e}", RED)
+        finally:
+            top.attributes("-topmost", True)
+
+    def clear(self):
+        self.full_text, self.results, self.skipped = "", [], 0
+        self._set_text("")
+        self.set_status(self._idle(), MUTED)
+
+
 # ============================== OVERLAY ==============================
 class Overlay:
     MIN_W, MIN_H = 340, 190
@@ -462,6 +741,7 @@ class Overlay:
         self._processing = False
         self.answer = ""
         self.answer_ready = False
+        self.view = "ai"
         self._build()
         self._place()
         self.set_text(self.ready_text())
@@ -506,6 +786,24 @@ class Overlay:
             w.bind("<B1-Motion>", self._on_drag)
             w.bind("<ButtonRelease-1>", lambda e: self.persist())
 
+        self._icons = make_tool_icons(px(26))
+        self.tools = tk.Frame(inner, bg=BG)
+        self.tools.pack(fill="x", padx=px(6), pady=(px(4), px(2)))
+        self.tool_btns = {}
+        for key, caption, cmd in (
+                ("scan", "Scan layar", lambda: self.app.start_ask()),
+                ("area", "Scan area", lambda: self.app.start_ask(area=True)),
+                ("convert", "Konversi", lambda: self.toggle_convert())):
+            lb = tk.Label(self.tools, image=self._icons[key][0], text=caption, compound="top",
+                          bg=BG, fg=MUTED, font=(FONT, 8), cursor="hand2",
+                          padx=px(12), pady=px(3))
+            lb.pack(side="left", padx=px(2))
+            lb.bind("<Button-1>", lambda e, c=cmd: c())
+            lb.bind("<Enter>", lambda e, k=key: self._style_tool(k, hover=True))
+            lb.bind("<Leave>", lambda e, k=key: self._style_tool(k))
+            self.tool_btns[key] = lb
+        tk.Frame(inner, bg=BAR, height=1).pack(fill="x")
+
         foot = tk.Frame(inner, bg=BG)
         foot.pack(side="bottom", fill="x")
         self.status = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
@@ -516,7 +814,12 @@ class Overlay:
         grip.bind("<B1-Motion>", self._resize)
         grip.bind("<ButtonRelease-1>", lambda e: self.persist())
 
-        inp = tk.Frame(inner, bg=BG)
+        self.body = tk.Frame(inner, bg=BG)
+        self.body.pack(fill="both", expand=True)
+        self.ai_view = tk.Frame(self.body, bg=BG)
+        self.conv = ConverterPanel(self.body, self.app, self._icons["drop"])
+
+        inp = tk.Frame(self.ai_view, bg=BG)
         inp.pack(side="bottom", fill="x", padx=px(8), pady=(0, px(4)))
         self._ph_text = "Tanya lanjutan…  (Enter untuk kirim)"
         self._ph_on = False
@@ -534,12 +837,13 @@ class Overlay:
         self.entry.bind("<FocusOut>", self._entry_focus_out)
         self._show_ph()
 
-        self.text = ScrolledText(inner, wrap="word", bg=BG, fg=FG, insertbackground=FG,
+        self.text = ScrolledText(self.ai_view, wrap="word", bg=BG, fg=FG, insertbackground=FG,
                                  relief="flat", borderwidth=0, highlightthickness=0,
                                  padx=px(12), pady=px(10),
                                  font=(FONT, int(self.app.cfg["font_size"])))
         self.text.pack(fill="both", expand=True)
         self._apply_text_font()
+        self.show_view("ai")
 
         self.win.bind("<Enter>", lambda e: self._cancel_autohide())
         self.win.bind("<Leave>", self._on_leave)
@@ -609,6 +913,30 @@ class Overlay:
         self._apply_text_font()
         c.save()
 
+    # ---------- tampilan: AI / converter ----------
+    def _style_tool(self, key: str, hover: bool = False):
+        active = key == "convert" and self.view == "convert"
+        norm, hov = self._icons[key]
+        self.tool_btns[key].config(
+            image=hov if hover else norm,
+            fg=FG if hover else (ACCENT if active else MUTED),
+            bg="#2a2b3d" if hover else (BAR if active else BG))
+
+    def show_view(self, name: str):
+        self.view = name
+        if name == "convert":
+            self.ai_view.pack_forget()
+            self.conv.pack(fill="both", expand=True)
+            self._cancel_autohide()
+        else:
+            self.conv.pack_forget()
+            self.ai_view.pack(fill="both", expand=True)
+        for k in self.tool_btns:
+            self._style_tool(k)
+
+    def toggle_convert(self):
+        self.show_view("ai" if self.view == "convert" else "convert")
+
     # ---------- font, kolom lanjutan ----------
     def _apply_text_font(self):
         size = int(self.app.cfg["font_size"])
@@ -676,6 +1004,7 @@ class Overlay:
 
     # ---------- proses & jawaban ----------
     def begin_processing(self):
+        self.show_view("ai")
         self._processing = True
         self.answer, self.answer_ready = "", False
         self.set_status("Memproses…", AMBER)
@@ -688,6 +1017,7 @@ class Overlay:
         self._dots_job = self.win.after(350, self._tick, n + 1)
 
     def show_answer(self, text: str, ok: bool, elapsed: float):
+        self.show_view("ai")
         self._processing = False
         if self._dots_job:
             self.win.after_cancel(self._dots_job)
@@ -753,6 +1083,7 @@ class Overlay:
 
     def toast(self, msg: str, ms: int = 1600):
         self.answer, self.answer_ready = "", False
+        self.show_view("ai")
         self.set_text(msg, ACCENT)
         self.show()
         self._hide_job = self.win.after(ms, lambda: self.hide(persist=False))
@@ -761,7 +1092,7 @@ class Overlay:
     def _arm_autohide(self):
         self._cancel_autohide()
         secs = int(self.app.cfg["auto_hide_seconds"] or 0)
-        if secs > 0 and self.answer_ready and not self.has_typed():
+        if secs > 0 and self.answer_ready and not self.has_typed() and self.view == "ai":
             self._hide_job = self.win.after(secs * 1000, lambda: self.hide(persist=False))
 
     def _cancel_autohide(self):
@@ -827,6 +1158,7 @@ class SettingsWindow:
         self.hk = {}
         for key, label in (("hotkey_ask", "Tanya AI (layar penuh)"),
                            ("hotkey_area", "Tanya area layar"),
+                           ("hotkey_convert", "Buka converter file"),
                            ("hotkey_toggle", "Tampil / sembunyi"),
                            ("hotkey_mode", "Ganti mode"), ("hotkey_quit", "Keluar")):
             self.hk[key] = HotkeyEntry(frm, cfg[key])
@@ -979,8 +1311,16 @@ class App:
         self.root.withdraw()
         self.root.report_callback_exception = lambda *a: log.error("Tk error", exc_info=a)
         SCALE = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+        self.dnd = False
+        try:
+            from tkinterdnd2 import TkinterDnD
+            TkinterDnD._require(self.root)
+            self.dnd = True
+        except Exception:  # noqa: BLE001
+            log.exception("Drag & drop tidak tersedia; tombol 'Pilih file' tetap berfungsi")
         self.busy = False
         self.chat = None
+        self.conv_busy = False
         self.quitting = False
         self.settings = None
         self._style()
@@ -1021,6 +1361,7 @@ class App:
         return {
             source["hotkey_ask"]: put("ask"),
             source["hotkey_area"]: put("ask_area"),
+            source["hotkey_convert"]: put("open_convert"),
             source["hotkey_toggle"]: put("toggle"),
             source["hotkey_mode"]: put("cycle_mode"),
             source["hotkey_quit"]: put("quit"),
@@ -1029,12 +1370,13 @@ class App:
     def apply_hotkeys(self):
         try:
             mapping = self._hotkey_mapping(self.cfg)
-            if len(mapping) < 5:
+            if len(mapping) < 6:
                 raise ValueError("hotkey ganda")
             self.hotkeys.apply(mapping)
         except Exception:  # noqa: BLE001
             log.exception("Hotkey tidak valid, kembali ke default")
-            for k in ("hotkey_ask", "hotkey_area", "hotkey_toggle", "hotkey_mode", "hotkey_quit"):
+            for k in ("hotkey_ask", "hotkey_area", "hotkey_convert", "hotkey_toggle",
+                      "hotkey_mode", "hotkey_quit"):
                 self.cfg[k] = DEFAULTS[k]
             self.cfg.save()
             self.hotkeys.apply(self._hotkey_mapping(self.cfg))
@@ -1051,6 +1393,7 @@ class App:
         menu = pystray.Menu(
             pystray.MenuItem("Tanya sekarang (layar penuh)", put("ask")),
             pystray.MenuItem("Tanya area layar", put("ask_area")),
+            pystray.MenuItem("Converter file…", put("open_convert")),
             pystray.MenuItem("Tampilkan / sembunyikan", put("toggle"), default=True),
             pystray.MenuItem("Mode", pystray.Menu(*[mode_item(k, v[0]) for k, v in MODES.items()])),
             pystray.Menu.SEPARATOR,
@@ -1095,7 +1438,7 @@ class App:
     def on_update_result(self, res, manual: bool):
         if res == "error":
             if manual:
-                self._notify("Gagal memeriksa update. Periksa koneksi internet.")
+                self._notify("Gagal memeriksa update. Periksa koneksi internet; atau repo masih private / belum ada rilis.")
         elif res:
             tag, url = res
             self._notify(f"Versi {tag} tersedia. Buka ikon tray → Cek update… untuk mengunduh.")
@@ -1122,6 +1465,8 @@ class App:
             self.start_ask()
         elif kind == "ask_area":
             self.start_ask(area=True)
+        elif kind == "open_convert":
+            self.open_converter()
         elif kind == "toggle":
             self.overlay.toggle()
         elif kind == "cycle_mode":
@@ -1142,6 +1487,11 @@ class App:
             self.busy = False
             self.overlay.append_answer(*ev[1:])
             self.overlay.show()
+        elif kind == "convert_result":
+            self.conv_busy = False
+            self.overlay.conv.show_results(ev[1], ev[2])
+            self.overlay.show()
+            self.overlay.show_view("convert")
         elif kind == "check_update":
             self.check_updates(manual=True)
         elif kind == "update_result":
@@ -1233,6 +1583,48 @@ class App:
         except Exception as e:  # noqa: BLE001
             log.exception("Pertanyaan lanjutan gagal")
             events.put(("followup_answer", friendly_error(e), False, time.time() - t0))
+
+    def open_converter(self):
+        self.overlay.show()
+        self.overlay.show_view("convert")
+
+    def convert_files(self, paths, use_ai: bool, autosave: bool, skipped: int = 0):
+        panel = self.overlay.conv
+        if self.conv_busy:
+            panel.set_status("Masih mengonversi, tunggu sebentar…", AMBER)
+            return
+        self.cfg["convert_autosave"] = bool(autosave)
+        self.cfg.save()
+        self.conv_busy = True
+        panel.begin(len(paths), skipped)
+        threading.Thread(target=self._convert_worker, daemon=True,
+                         args=([Path(p) for p in paths], use_ai, autosave,
+                               self.cfg.api_key(), self.cfg["model"])).start()
+
+    def _convert_worker(self, paths, use_ai, autosave, key, model):
+        t0 = time.time()
+        results, client = [], None
+        for p in paths:
+            try:
+                ext = p.suffix.lower()
+                if ext in cv.IMAGE_EXT or (use_ai and ext in cv.AI_EXT):
+                    if not key:
+                        raise ValueError("Mode AI butuh API key. Isi di Pengaturan (⚙).")
+                    client = client or genai.Client(api_key=key)
+                    try:
+                        md = cv.convert_with_ai(client, model, p)
+                    except ValueError:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        raise ValueError(friendly_error(e)) from e
+                else:
+                    md = cv.convert_local(p)
+                saved = cv.write_md(p, md) if (autosave and ext != ".md") else None
+                results.append((p, md, None, saved))
+            except Exception as e:  # noqa: BLE001
+                log.exception("Konversi gagal: %s", p)
+                results.append((p, None, str(e) or type(e).__name__, None))
+        events.put(("convert_result", results, time.time() - t0))
 
     def cycle_mode(self):
         keys = list(MODES)

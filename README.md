@@ -1,7 +1,7 @@
 # Floating AI Assistant
 
-![Release](https://img.shields.io/github/v/release/USERNAME/floating-ai)
-![License](https://img.shields.io/github/license/USERNAME/floating-ai)
+![Release](https://img.shields.io/github/v/release/altaprumah/floatingscreen-ai-test)
+![License](https://img.shields.io/github/license/altaprumah/floatingscreen-ai-test)
 ![Platform](https://img.shields.io/badge/platform-Windows-blue)
 
 Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot, lalu jawaban Gemini muncul di jendela kecil yang selalu berada di atas.** Cocok untuk membaca, menerjemahkan, dan memahami apa pun yang tampil di layar.
@@ -11,6 +11,8 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 ## Fitur
 
 - **Hotkey global** (bawaan `Ctrl+Alt+A`) → screenshot → jawaban AI di jendela melayang
+- **Toolbar bergambar** di jendela: satu klik untuk Scan layar, Scan area, atau Konversi file
+- **Converter file (seret & lepas):** ubah PDF, Word, PowerPoint, Excel, CSV, JSON, atau gambar menjadi **Markdown**, lalu salin atau simpan sebagai `.md`
 - **Pilih area layar** (`Ctrl+Alt+S`): seret mouse untuk memilih bagian layar saja, jadi hasilnya lebih akurat dan lebih cepat
 - **Tanya lanjutan:** ketik pertanyaan susulan di jendela (mis. "jelaskan kenapa"), AI tetap ingat layar tadi
 - **Tiga mode:** Direct (jawaban singkat), Jelaskan (jawaban + alasan), Terjemah (terjemahan teks di layar)
@@ -31,12 +33,27 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 
 Buat API key di [Google AI Studio](https://aistudio.google.com/apikey). Ada kuota gratis, tetapi batas dan harganya ditentukan Google dan bisa berubah.
 
+## Converter file ke Markdown
+
+Klik tombol **Konversi** di jendela (atau `Ctrl+Alt+C`), lalu **seret file** ke kotak putus-putus, atau klik kotak itu untuk memilih file. Bisa banyak file sekaligus.
+
+| Format | Cara diproses |
+| --- | --- |
+| PDF (berteks), DOCX, PPTX, XLSX, CSV, JSON, TXT | **Lokal** di komputermu, cepat, tanpa internet |
+| Gambar (PNG, JPG, WEBP, dll) | Lewat **AI** (Gemini), file dikirim ke Google |
+| PDF hasil scan, atau PDF yang ingin hasilnya lebih rapi | Centang **"Pakai AI"** (maks. sekitar 18 MB) |
+
+Hasil konversi tampil sebagai pratinjau; gunakan **Salin** atau **Simpan .md…**. Centang **"Simpan otomatis di samping file asli"** agar `nama.pdf` langsung menjadi `nama.md` di folder yang sama (file yang sudah ada tidak pernah ditimpa).
+
+Konversi lokal bersifat sederhana: judul, daftar, dan tabel dipertahankan sebisanya, tetapi tata letak PDF yang rumit (kolom, rumus) lebih baik lewat mode AI.
+
 ## Hotkey bawaan
 
 | Hotkey | Fungsi |
 | --- | --- |
 | `Ctrl+Alt+A` | Screenshot layar penuh dan minta jawaban AI |
 | `Ctrl+Alt+S` | Pilih area layar, lalu minta jawaban AI |
+| `Ctrl+Alt+C` | Buka converter file |
 | `Ctrl+Alt+H` | Tampilkan / sembunyikan jendela |
 | `Ctrl+Alt+M` | Ganti mode (Direct → Jelaskan → Terjemah) |
 | `Ctrl+Alt+Q` | Keluar |
@@ -47,6 +64,7 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 
 - **Setiap kali kamu menekan hotkey, screenshot (layar utama penuh atau area yang kamu pilih) dikirim ke Google Gemini API.** Pertanyaan lanjutan memakai konteks screenshot yang sama. Jangan gunakan saat ada informasi sensitif di layar (kata sandi, data pribadi, dokumen rahasia).
 - API key disimpan sebagai **teks biasa** di `%APPDATA%\FloatingAI\config.json`. Jangan membagikan file itu, dan jangan menulis API key langsung di kode.
+- Konversi file **lokal** tidak mengirim apa pun ke internet. Konversi **gambar** dan mode **"Pakai AI"** mengirim isi file ke Google Gemini API.
 - Program tidak mengirim data ke server lain selain Google (untuk jawaban) dan GitHub (untuk cek update, bisa dimatikan di Pengaturan).
 
 ## Jalankan dari source
@@ -54,8 +72,8 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 Butuh Python 3.10+ di Windows.
 
 ```bash
-git clone https://github.com/USERNAME/floating-ai.git
-cd floating-ai
+git clone https://github.com/altaprumah/floatingscreen-ai-test.git
+cd floatingscreen-ai-test
 pip install -r requirements.txt
 python floating_ai.py
 ```
@@ -73,6 +91,7 @@ Rilis resmi dibangun otomatis oleh GitHub Actions, lihat [RELEASING.md](RELEASIN
 | Error `404 NOT_FOUND` / model tidak ditemukan | Google sesekali menghentikan model lama. Ganti nama model di Pengaturan, lalu klik **Tes koneksi**. |
 | Hotkey tidak bereaksi | Mungkin bentrok dengan aplikasi lain. Ubah hotkey di Pengaturan. |
 | Windows SmartScreen / antivirus memberi peringatan | `.exe` belum ditandatangani digital, dan program memakai hotkey global sehingga kadang dicurigai. Bandingkan checksum SHA256 di halaman Release, atau jalankan dari source. |
+| Seret & lepas file tidak bereaksi | Klik kotak converter untuk memilih file lewat dialog. Jangan jalankan program dan Explorer dengan hak akses berbeda (mis. salah satunya "Run as administrator"), karena Windows memblokir seret & lepas di antara keduanya. |
 | Ikon tray tidak terlihat | Klik panah `^` di taskbar, atau seret ikon ke area utama. |
 | Terjadi error yang tidak jelas | Lihat log di `%APPDATA%\FloatingAI\app.log`. |
 

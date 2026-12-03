@@ -6,7 +6,7 @@ cd /d "%~dp0"
 echo.
 echo [1/4] Menginstal dependensi...
 python -m pip install --upgrade pip
-python -m pip install --upgrade google-genai pynput mss pillow pystray pyinstaller
+python -m pip install --upgrade -r requirements.txt pyinstaller
 if errorlevel 1 goto :err
 
 echo.
@@ -20,6 +20,9 @@ python -m PyInstaller --noconfirm --clean --onefile --noconsole --name FloatingA
   --icon icon.ico ^
   --collect-submodules google.genai ^
   --collect-data certifi ^
+  --collect-all tkinterdnd2 ^
+  --collect-data docx ^
+  --collect-data pptx ^
   --hidden-import pystray._win32 ^
   --hidden-import pynput.keyboard._win32 ^
   --hidden-import pynput.mouse._win32 ^
