@@ -41,7 +41,8 @@ from PIL import Image, ImageDraw, ImageFont
 from pynput import keyboard
 
 # ============================== KONSTANTA ==============================
-__version__ = "2.0.0"
+__version__ = "2.1.0"
+# Ganti USERNAME dengan username GitHub kamu agar fitur "Cek update" aktif.
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
 APP_NAME = "FloatingAI"
@@ -61,6 +62,7 @@ DEFAULTS = {
     "hotkey_ask": "<ctrl>+<alt>+a",
     "hotkey_toggle": "<ctrl>+<alt>+h",
     "hotkey_mode": "<ctrl>+<alt>+m",
+    "hotkey_area": "<ctrl>+<alt>+s",
     "hotkey_quit": "<ctrl>+<alt>+q",
     "alpha": 0.94,
     "font_size": 11,
@@ -108,6 +110,12 @@ def px(n: float) -> int:
 
 
 NO_MD = " Tulis dengan teks biasa, tanpa format markdown (tanpa tanda ** atau # atau `)."
+
+
+FOLLOWUP_PREFIX = (
+    "Pertanyaan lanjutan dari saya tentang layar tadi. Abaikan aturan 'jawaban langsung' "
+    "sebelumnya; jawab dengan jelas dan ringkas dalam bahasa yang sama dengan "
+    "pertanyaanku. Pertanyaan: ")
 
 
 def clean_markdown(text: str) -> str:
@@ -252,11 +260,16 @@ def make_icon_file(path: str = "icon.ico"):
                                            (64, 64), (128, 128), (256, 256)])
 
 
-def capture_screen() -> Image.Image:
+def grab_screen() -> Image.Image:
+    """Screenshot monitor utama dalam resolusi asli."""
     with mss.mss() as sct:
         shot = sct.grab(sct.monitors[1])
-        img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
-    img.thumbnail((1920, 1080))
+        return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+
+
+def prepare_image(img: Image.Image) -> Image.Image:
+    img = img.copy()
+    img.thumbnail((1920, 1080))     # kecilkan agar request lebih ringan
     return img
 
 
@@ -363,6 +376,75 @@ class HotkeyEntry(tk.Entry):
         return "break"
 
 
+# ============================== PILIH AREA ==============================
+class AreaSelector:
+    """Layar penuh berisi screenshot beku; seret mouse untuk memilih area."""
+
+    def __init__(self, app: "App", raw: Image.Image, on_done):
+        from PIL import ImageEnhance, ImageTk   # impor lambat: hanya saat dipakai
+        self.app, self.on_done = app, on_done
+        self.start = None
+        self.rect = self.label = None
+        self.done = False
+        W, H = raw.size
+        self.W, self.H = W, H
+        with mss.mss() as sct:
+            mon = sct.monitors[1]
+
+        self.win = tk.Toplevel(app.root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.geometry(f"{W}x{H}+{mon['left']}+{mon['top']}")
+        self.photo = ImageTk.PhotoImage(ImageEnhance.Brightness(raw).enhance(0.45))
+        self.canvas = tk.Canvas(self.win, width=W, height=H, highlightthickness=0, bd=0,
+                                cursor="crosshair")
+        self.canvas.pack()
+        self.canvas.create_image(0, 0, image=self.photo, anchor="nw")
+        self.canvas.create_text(W // 2, px(40), fill="white", font=(FONT, 14, "bold"),
+                                text="Seret untuk memilih area  ·  Esc atau klik kanan = batal")
+        self.canvas.bind("<ButtonPress-1>", self._press)
+        self.canvas.bind("<B1-Motion>", self._drag)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        self.canvas.bind("<Button-3>", lambda e: self._finish(None))
+        self.win.bind("<Escape>", lambda e: self._finish(None))
+        self.win.lift()
+        self.win.focus_force()
+        self.canvas.focus_set()
+
+    def _press(self, e):
+        self.start = (e.x, e.y)
+        self.rect = self.canvas.create_rectangle(e.x, e.y, e.x, e.y, outline=ACCENT, width=2)
+        self.label = self.canvas.create_text(e.x, e.y - 6, anchor="sw", fill=ACCENT,
+                                             font=(FONT, 10, "bold"), text="")
+
+    def _drag(self, e):
+        if not self.start:
+            return
+        x0, y0 = self.start
+        self.canvas.coords(self.rect, x0, y0, e.x, e.y)
+        self.canvas.coords(self.label, min(x0, e.x), min(y0, e.y) - 6)
+        self.canvas.itemconfig(self.label, text=f"{abs(e.x - x0)} × {abs(e.y - y0)}")
+
+    def _release(self, e):
+        if not self.start:
+            return
+        x0, y0 = self.start
+        x1, y1 = e.x, e.y
+        left, right = sorted((max(0, min(x0, self.W)), max(0, min(x1, self.W))))
+        top, bottom = sorted((max(0, min(y0, self.H)), max(0, min(y1, self.H))))
+        if right - left < 12 or bottom - top < 12:
+            self._finish(None)
+        else:
+            self._finish((left, top, right, bottom))
+
+    def _finish(self, box):
+        if self.done:
+            return
+        self.done = True
+        self.win.destroy()
+        self.app.root.after(30, lambda: self.on_done(box))
+
+
 # ============================== OVERLAY ==============================
 class Overlay:
     MIN_W, MIN_H = 340, 190
@@ -428,16 +510,36 @@ class Overlay:
         foot.pack(side="bottom", fill="x")
         self.status = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
         self.status.pack(side="left", padx=px(10), pady=px(3))
-        grip = tk.Label(foot, text="◢", bg=BG, fg=MUTED, cursor="size_nw_se")
+        grip = tk.Label(foot, text="◢", bg=BG, fg=MUTED,
+                        cursor="size_nw_se" if sys.platform == "win32" else "bottom_right_corner")
         grip.pack(side="right", padx=px(2))
         grip.bind("<B1-Motion>", self._resize)
         grip.bind("<ButtonRelease-1>", lambda e: self.persist())
+
+        inp = tk.Frame(inner, bg=BG)
+        inp.pack(side="bottom", fill="x", padx=px(8), pady=(0, px(4)))
+        self._ph_text = "Tanya lanjutan…  (Enter untuk kirim)"
+        self._ph_on = False
+        self.entry = tk.Entry(inp, bg=FIELD, fg=FG, insertbackground=FG, relief="flat",
+                              font=(FONT, 10), highlightthickness=1,
+                              highlightbackground=BAR, highlightcolor=ACCENT)
+        self.entry.pack(side="left", fill="x", expand=True, ipady=px(4))
+        send = tk.Label(inp, text="Kirim", bg=BAR, fg=ACCENT, cursor="hand2",
+                        font=(FONT, 9, "bold"), padx=px(10), pady=px(5))
+        send.pack(side="left", padx=(px(6), 0))
+        send.bind("<Button-1>", lambda e: self._send())
+        self.entry.bind("<Return>", lambda e: self._send())
+        self.entry.bind("<Button-1>", self._entry_click)
+        self.entry.bind("<FocusIn>", self._clear_ph)
+        self.entry.bind("<FocusOut>", self._entry_focus_out)
+        self._show_ph()
 
         self.text = ScrolledText(inner, wrap="word", bg=BG, fg=FG, insertbackground=FG,
                                  relief="flat", borderwidth=0, highlightthickness=0,
                                  padx=px(12), pady=px(10),
                                  font=(FONT, int(self.app.cfg["font_size"])))
         self.text.pack(fill="both", expand=True)
+        self._apply_text_font()
 
         self.win.bind("<Enter>", lambda e: self._cancel_autohide())
         self.win.bind("<Leave>", self._on_leave)
@@ -476,8 +578,9 @@ class Overlay:
 
     # ---------- teks & status ----------
     def ready_text(self) -> str:
-        return (f"Siap.\nTekan {pretty_hotkey(self.app.cfg['hotkey_ask'])} "
-                "untuk menganalisis layar.")
+        c = self.app.cfg
+        return (f"Siap.\nTekan {pretty_hotkey(c['hotkey_ask'])} untuk menganalisis layar penuh, "
+                f"atau {pretty_hotkey(c['hotkey_area'])} untuk memilih area.")
 
     def set_text(self, content: str, color: str = FG):
         self.text.configure(state="normal", fg=color)
@@ -493,7 +596,7 @@ class Overlay:
         self.mode_lbl.config(text=MODES[self.app.cfg["mode"]][0] + " ▾")
 
     def apply_config(self):
-        self.text.configure(font=(FONT, int(self.app.cfg["font_size"])))
+        self._apply_text_font()
         if self.is_visible():
             self.win.attributes("-alpha", float(self.app.cfg["alpha"]))
         self.update_mode()
@@ -503,8 +606,73 @@ class Overlay:
     def change_font(self, delta: int):
         c = self.app.cfg
         c["font_size"] = max(8, min(24, int(c["font_size"]) + delta))
-        self.text.configure(font=(FONT, c["font_size"]))
+        self._apply_text_font()
         c.save()
+
+    # ---------- font, kolom lanjutan ----------
+    def _apply_text_font(self):
+        size = int(self.app.cfg["font_size"])
+        self.text.configure(font=(FONT, size))
+        self.text.tag_configure("a", foreground=FG)
+        self.text.tag_configure("q", foreground=ACCENT, font=(FONT, size, "bold"))
+        self.text.tag_configure("err", foreground=RED)
+
+    def _show_ph(self):
+        self.entry.delete(0, "end")
+        self.entry.insert(0, self._ph_text)
+        self.entry.config(fg=MUTED)
+        self._ph_on = True
+
+    def _clear_ph(self, _e=None):
+        if self._ph_on:
+            self.entry.delete(0, "end")
+            self.entry.config(fg=FG)
+            self._ph_on = False
+
+    def _entry_focus_out(self, _e=None):
+        if not self._ph_on and not self.entry.get().strip():
+            self._show_ph()
+
+    def _entry_click(self, _e):
+        self.win.focus_force()
+        self.entry.focus_force()
+        self._clear_ph()
+
+    def has_typed(self) -> bool:
+        return (not self._ph_on) and bool(self.entry.get().strip())
+
+    def _send(self):
+        if self._ph_on:
+            return
+        text = self.entry.get().strip()
+        if not text:
+            return
+        self.entry.delete(0, "end")
+        self.app.send_followup(text)
+
+    def append_text(self, content: str, tag: str = "a"):
+        self.text.configure(state="normal")
+        self.text.insert("end", content, tag)
+        self.text.configure(state="disabled")
+        self.text.see("end")
+
+    def begin_followup(self, question: str):
+        self._cancel_autohide()
+        self._processing = True
+        self.append_text(f"\n\n› {question}\n", "q")
+        self.set_status("Memproses…", AMBER)
+
+    def append_answer(self, text: str, ok: bool, elapsed: float):
+        self._processing = False
+        if ok:
+            self.answer, self.answer_ready = text, True
+            self.append_text(text, "a")
+            self.set_status(f"Selesai · {elapsed:.1f} dtk", GREEN)
+            if self.app.cfg["auto_copy"]:
+                self.copy_answer(silent=True)
+        else:
+            self.append_text(text, "err")
+            self.set_status("Gagal", RED)
 
     # ---------- proses & jawaban ----------
     def begin_processing(self):
@@ -593,7 +761,7 @@ class Overlay:
     def _arm_autohide(self):
         self._cancel_autohide()
         secs = int(self.app.cfg["auto_hide_seconds"] or 0)
-        if secs > 0 and self.answer_ready:
+        if secs > 0 and self.answer_ready and not self.has_typed():
             self._hide_job = self.win.after(secs * 1000, lambda: self.hide(persist=False))
 
     def _cancel_autohide(self):
@@ -657,7 +825,9 @@ class SettingsWindow:
         # --- Hotkey ---
         self._section("HOTKEY  (klik kolom, lalu tekan kombinasi tombol)")
         self.hk = {}
-        for key, label in (("hotkey_ask", "Tanya AI"), ("hotkey_toggle", "Tampil / sembunyi"),
+        for key, label in (("hotkey_ask", "Tanya AI (layar penuh)"),
+                           ("hotkey_area", "Tanya area layar"),
+                           ("hotkey_toggle", "Tampil / sembunyi"),
                            ("hotkey_mode", "Ganti mode"), ("hotkey_quit", "Keluar")):
             self.hk[key] = HotkeyEntry(frm, cfg[key])
             self._add(label, self.hk[key])
@@ -810,6 +980,7 @@ class App:
         self.root.report_callback_exception = lambda *a: log.error("Tk error", exc_info=a)
         SCALE = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
         self.busy = False
+        self.chat = None
         self.quitting = False
         self.settings = None
         self._style()
@@ -849,6 +1020,7 @@ class App:
             return lambda: events.put(ev)
         return {
             source["hotkey_ask"]: put("ask"),
+            source["hotkey_area"]: put("ask_area"),
             source["hotkey_toggle"]: put("toggle"),
             source["hotkey_mode"]: put("cycle_mode"),
             source["hotkey_quit"]: put("quit"),
@@ -857,12 +1029,12 @@ class App:
     def apply_hotkeys(self):
         try:
             mapping = self._hotkey_mapping(self.cfg)
-            if len(mapping) < 4:
+            if len(mapping) < 5:
                 raise ValueError("hotkey ganda")
             self.hotkeys.apply(mapping)
         except Exception:  # noqa: BLE001
             log.exception("Hotkey tidak valid, kembali ke default")
-            for k in ("hotkey_ask", "hotkey_toggle", "hotkey_mode", "hotkey_quit"):
+            for k in ("hotkey_ask", "hotkey_area", "hotkey_toggle", "hotkey_mode", "hotkey_quit"):
                 self.cfg[k] = DEFAULTS[k]
             self.cfg.save()
             self.hotkeys.apply(self._hotkey_mapping(self.cfg))
@@ -877,7 +1049,8 @@ class App:
                                     checked=lambda item: self.cfg["mode"] == k, radio=True)
 
         menu = pystray.Menu(
-            pystray.MenuItem("Tanya sekarang", put("ask")),
+            pystray.MenuItem("Tanya sekarang (layar penuh)", put("ask")),
+            pystray.MenuItem("Tanya area layar", put("ask_area")),
             pystray.MenuItem("Tampilkan / sembunyikan", put("toggle"), default=True),
             pystray.MenuItem("Mode", pystray.Menu(*[mode_item(k, v[0]) for k, v in MODES.items()])),
             pystray.Menu.SEPARATOR,
@@ -947,6 +1120,8 @@ class App:
         kind = ev[0]
         if kind == "ask":
             self.start_ask()
+        elif kind == "ask_area":
+            self.start_ask(area=True)
         elif kind == "toggle":
             self.overlay.toggle()
         elif kind == "cycle_mode":
@@ -959,7 +1134,13 @@ class App:
             self.toggle_autostart()
         elif kind == "answer":
             self.busy = False
-            self.overlay.show_answer(*ev[1:])
+            if len(ev) > 4:
+                self.chat = ev[4]
+            self.overlay.show_answer(ev[1], ev[2], ev[3])
+            self.overlay.show()
+        elif kind == "followup_answer":
+            self.busy = False
+            self.overlay.append_answer(*ev[1:])
             self.overlay.show()
         elif kind == "check_update":
             self.check_updates(manual=True)
@@ -972,7 +1153,7 @@ class App:
             self.quit()
 
     # ---------- aksi ----------
-    def start_ask(self):
+    def start_ask(self, area: bool = False):
         if self.busy:
             return
         key = self.cfg.api_key()
@@ -987,29 +1168,71 @@ class App:
         self.root.update()
         time.sleep(0.2)
         try:
-            img = capture_screen()
+            raw = grab_screen()
+            if area:
+                AreaSelector(self, raw, lambda box: self._on_area(raw, box))
+            else:
+                self._submit(prepare_image(raw))
         except Exception as e:  # noqa: BLE001
-            log.exception("Screenshot gagal")
+            log.exception("Screenshot / pemilih area gagal")
             self.busy = False
             self.overlay.show()
             self.overlay.show_answer(f"Gagal mengambil screenshot:\n{e}", False, 0)
+
+    def _on_area(self, raw, box):
+        if box is None:               # dibatalkan
+            self.busy = False
             return
+        try:
+            self._submit(prepare_image(raw.crop(box)))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Gagal memproses area")
+            self.busy = False
+            self.overlay.show()
+            self.overlay.show_answer(f"Gagal memproses area:\n{e}", False, 0)
+
+    def _submit(self, img):
+        self.chat = None
         self.overlay.begin_processing()
         self.overlay.show()
         prompt = MODES[self.cfg["mode"]][1] + NO_MD
         threading.Thread(target=self._worker, daemon=True,
-                         args=(img, key, self.cfg["model"], prompt)).start()
+                         args=(img, self.cfg.api_key(), self.cfg["model"], prompt)).start()
 
     def _worker(self, img, key, model, prompt):
         t0 = time.time()
         try:
             client = genai.Client(api_key=key)
-            resp = client.models.generate_content(model=model, contents=[img, prompt])
+            chat = client.chats.create(model=model)
+            resp = chat.send_message([img, prompt])
             text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
-            events.put(("answer", text, True, time.time() - t0))
+            events.put(("answer", text, True, time.time() - t0, chat))
         except Exception as e:  # noqa: BLE001
             log.exception("Panggilan Gemini gagal")
             events.put(("answer", friendly_error(e), False, time.time() - t0))
+
+    def send_followup(self, text: str):
+        if self.busy:
+            self.overlay.set_status("Masih memproses…", AMBER)
+            return
+        if self.chat is None:
+            self.overlay.set_status(
+                f"Ambil screenshot dulu ({pretty_hotkey(self.cfg['hotkey_ask'])})", AMBER)
+            return
+        self.busy = True
+        self.overlay.begin_followup(text)
+        threading.Thread(target=self._followup_worker, daemon=True,
+                         args=(self.chat, FOLLOWUP_PREFIX + text + NO_MD)).start()
+
+    def _followup_worker(self, chat, prompt):
+        t0 = time.time()
+        try:
+            resp = chat.send_message(prompt)
+            text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
+            events.put(("followup_answer", text, True, time.time() - t0))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Pertanyaan lanjutan gagal")
+            events.put(("followup_answer", friendly_error(e), False, time.time() - t0))
 
     def cycle_mode(self):
         keys = list(MODES)
