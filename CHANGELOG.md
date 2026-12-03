@@ -5,6 +5,14 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [2.1.0] - 2026-12-03
+### Ditambahkan
+- **Pilih area layar** (`Ctrl+Alt+S` / menu tray): seret untuk memilih bagian layar yang dikirim ke AI.
+- **Tanya lanjutan:** kolom input di jendela untuk bertanya susulan dengan konteks screenshot yang sama.
+- Hotkey baru "Tanya area layar" yang bisa diubah di Pengaturan.
+### Diperbaiki
+- Kursor pegangan resize kini portabel (sebelumnya hanya valid di Windows).
+
 ## [2.0.0] - 2026-12-03
 ### Ditambahkan
 - Ikon system tray (tampil/sembunyi, ganti mode, pengaturan, keluar).

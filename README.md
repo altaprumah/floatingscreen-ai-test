@@ -11,6 +11,8 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 ## Fitur
 
 - **Hotkey global** (bawaan `Ctrl+Alt+A`) → screenshot → jawaban AI di jendela melayang
+- **Pilih area layar** (`Ctrl+Alt+S`): seret mouse untuk memilih bagian layar saja, jadi hasilnya lebih akurat dan lebih cepat
+- **Tanya lanjutan:** ketik pertanyaan susulan di jendela (mis. "jelaskan kenapa"), AI tetap ingat layar tadi
 - **Tiga mode:** Direct (jawaban singkat), Jelaskan (jawaban + alasan), Terjemah (terjemahan teks di layar)
 - **Jendela nyaman:** bisa digeser dan di-resize, transparan, ukuran font bisa diatur, tombol Salin, auto-sembunyi
 - **System tray:** kontrol penuh tanpa membuka terminal
@@ -33,7 +35,8 @@ Buat API key di [Google AI Studio](https://aistudio.google.com/apikey). Ada kuot
 
 | Hotkey | Fungsi |
 | --- | --- |
-| `Ctrl+Alt+A` | Screenshot layar dan minta jawaban AI |
+| `Ctrl+Alt+A` | Screenshot layar penuh dan minta jawaban AI |
+| `Ctrl+Alt+S` | Pilih area layar, lalu minta jawaban AI |
 | `Ctrl+Alt+H` | Tampilkan / sembunyikan jendela |
 | `Ctrl+Alt+M` | Ganti mode (Direct → Jelaskan → Terjemah) |
 | `Ctrl+Alt+Q` | Keluar |
@@ -42,7 +45,7 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 
 ## Privasi dan keamanan
 
-- **Setiap kali kamu menekan hotkey, screenshot seluruh layar utama dikirim ke Google Gemini API.** Jangan gunakan saat ada informasi sensitif di layar (kata sandi, data pribadi, dokumen rahasia).
+- **Setiap kali kamu menekan hotkey, screenshot (layar utama penuh atau area yang kamu pilih) dikirim ke Google Gemini API.** Pertanyaan lanjutan memakai konteks screenshot yang sama. Jangan gunakan saat ada informasi sensitif di layar (kata sandi, data pribadi, dokumen rahasia).
 - API key disimpan sebagai **teks biasa** di `%APPDATA%\FloatingAI\config.json`. Jangan membagikan file itu, dan jangan menulis API key langsung di kode.
 - Program tidak mengirim data ke server lain selain Google (untuk jawaban) dan GitHub (untuk cek update, bisa dimatikan di Pengaturan).
 
@@ -51,7 +54,7 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 Butuh Python 3.10+ di Windows.
 
 ```bash
-git clone https://github.com/altaprumah/floatingscreen-ai-test.git
+git clone https://github.com/USERNAME/floating-ai.git
 cd floating-ai
 pip install -r requirements.txt
 python floating_ai.py
