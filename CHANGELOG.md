@@ -5,6 +5,26 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [2.4.0] - 2026-12-04
+### Ditambahkan
+- **Tulis ulang teks** (tombol baru di toolbar, hotkey `Ctrl+Alt+R`, menu tray): mode **Parafrase** dan **Humanize (natural)**, gaya Standar / Formal / Santai / Ringkas, dan bahasa hasil (sama seperti teks / Indonesia / English).
+- Teks panjang diproses per bagian dengan progres; hasil bisa disalin atau dijadikan teks asli untuk diolah lagi.
+- Teks di clipboard otomatis dimasukkan saat panel dibuka lewat hotkey.
+- Modul baru `rewrite.py` (tanpa dependensi tambahan).
+### Catatan
+- Rilis ini mencakup perubahan v2.3.0 (converter ala iLovePDF, pesan error free tier) yang belum sempat dirilis.
+
+## [2.3.0] - 2026-12-04
+### Ditambahkan
+- **Converter ala iLovePDF:** pilihan "Ubah ke" dengan 14 alat: Ke Markdown, Ke PDF (satu per satu), Gabung jadi satu PDF, PDF → PNG/JPG/Teks/Word (teks saja), Pisah, Ambil halaman, Putar 90°/180°/270°, Kompres (seimbang/maksimal).
+- Word/PowerPoint/Excel → PDF lewat Microsoft Office atau LibreOffice jika terpasang; jika tidak, versi sederhana.
+- Tombol **Buka folder** untuk menampilkan file hasil; hasil tidak pernah menimpa file lama.
+- Jendela otomatis membesar saat tampilan converter dibuka. Dependensi baru: reportlab, pypdfium2.
+### Diperbaiki
+- Error `403 PERMISSION_DENIED` "free tier is not available for this project" kini tampil sebagai pesan yang bisa ditindaklanjuti (bukan JSON mentah), begitu juga error 403 lain dan kuota gratis 0.
+- **Tes koneksi** membedakan "API key tidak dikenali" dari "key dikenali tetapi pemanggilan model ditolak".
+- Proses kini dipastikan berhenti setelah **Keluar**, sehingga tidak ada proses tersembunyi yang menahan kunci satu-instance.
+
 ## [2.2.1] - 2026-12-04
 ### Diperbaiki
 - **Pertanyaan lanjutan selalu gagal** dengan pesan "Cannot send a request, as the client has been closed". Koneksi Gemini tertutup begitu jawaban pertama selesai; kini koneksi dijaga tetap hidup selama chat dipakai.

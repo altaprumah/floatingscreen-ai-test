@@ -12,7 +12,8 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 
 - **Hotkey global** (bawaan `Ctrl+Alt+A`) → screenshot → jawaban AI di jendela melayang
 - **Toolbar bergambar** di jendela: satu klik untuk Scan layar, Scan area, atau Konversi file
-- **Converter file (seret & lepas):** ubah PDF, Word, PowerPoint, Excel, CSV, JSON, atau gambar menjadi **Markdown**, lalu salin atau simpan sebagai `.md`
+- **Converter file (seret & lepas) ala iLovePDF:** ke Markdown, ke PDF, gabung PDF, PDF → gambar/teks/Word, pisah, ambil halaman, putar, dan kompres PDF, tanpa perlu membuka website
+- **Tulis ulang teks:** mode **Parafrase** dan **Humanize** (membuat tulisan terdengar lebih natural), dengan pilihan gaya dan bahasa hasil
 - **Pilih area layar** (`Ctrl+Alt+S`): seret mouse untuk memilih bagian layar saja, jadi hasilnya lebih akurat dan lebih cepat
 - **Tanya lanjutan:** ketik pertanyaan susulan di jendela (mis. "jelaskan kenapa"), AI tetap ingat layar tadi
 - **Tiga mode:** Direct (jawaban singkat), Jelaskan (jawaban + alasan), Terjemah (terjemahan teks di layar)
@@ -31,21 +32,39 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 
 ### Mendapatkan API key
 
-Buat API key di [Google AI Studio](https://aistudio.google.com/apikey). Ada kuota gratis, tetapi batas dan harganya ditentukan Google dan bisa berubah.
+Setiap pengguna memakai **API key miliknya sendiri**. Buat di [Google AI Studio](https://aistudio.google.com/apikey). Ada kuota gratis, tetapi ketersediaan, batas, dan harganya ditentukan Google dan bisa berbeda antar akun; sebagian akun tidak mendapat akses free tier (lihat Pemecahan masalah).
 
-## Converter file ke Markdown
+## Converter file (ala iLovePDF, berjalan di komputermu)
 
-Klik tombol **Konversi** di jendela (atau `Ctrl+Alt+C`), lalu **seret file** ke kotak putus-putus, atau klik kotak itu untuk memilih file. Bisa banyak file sekaligus.
+Klik **Konversi** di jendela (atau `Ctrl+Alt+C`), pilih tujuan di **"Ubah ke"**, lalu **seret file** ke kotak putus-putus (bisa banyak file sekaligus) atau klik kotak itu untuk memilih. Hasilnya disimpan **di samping file asli** dan tidak pernah menimpa file yang sudah ada; klik **Buka folder** untuk melihatnya.
 
-| Format | Cara diproses |
+| Alat | Menerima | Hasil |
+| --- | --- | --- |
+| Ke Markdown (.md) | PDF, Word, PowerPoint, Excel, CSV, JSON, TXT, gambar | Pratinjau teks, lalu Salin / Simpan .md |
+| Ke PDF (satu per satu) | gambar, Word, PowerPoint, Excel, CSV, JSON, TXT, MD | `nama.pdf` |
+| Gabung jadi satu PDF | PDF, gambar, Word, teks | `gabungan.pdf` |
+| PDF → Gambar PNG / JPG | PDF | satu gambar per halaman, di folder baru |
+| PDF → Teks / Word (teks saja) | PDF | `.txt` / `.docx` |
+| Pisah PDF / Ambil halaman / Putar / Kompres | PDF | PDF baru (Ambil halaman: tulis mis. `1-3,5`) |
+
+**Catatan kualitas**
+- **Word / PowerPoint / Excel → PDF** memakai Microsoft Office jika terpasang, lalu LibreOffice. Jika keduanya tidak ada, program membuat versi sederhana (teks, judul, daftar, tabel; gambar dan tata letak asli tidak ikut), dan hasilnya diberi keterangan.
+- **PDF → Word** hanya mengambil teks; gambar dan tata letak asli tidak dipertahankan.
+- **PDF hasil scan dan gambar** dibaca lewat AI: pilih **Ke Markdown** (gambar otomatis, PDF scan centang "Pakai AI"). Hanya mode ini yang mengirim isi file ke Google; semua alat lain berjalan lokal.
+- Belum ada: kunci/buka kunci PDF, watermark, nomor halaman, dan OCR yang menghasilkan PDF bisa dicari.
+
+## Tulis ulang: Parafrase dan Humanize
+
+Klik **Tulis ulang** di jendela (atau salin teks lalu tekan `Ctrl+Alt+R`, maka teksnya otomatis dimasukkan). Pilih **Mode**, **Gaya**, dan **Bahasa hasil**, lalu klik **Tulis ulang** (atau `Ctrl+Enter`). Hasilnya bisa **disalin** atau **dijadikan teks asli** untuk diolah lagi.
+
+| Mode | Fungsi |
 | --- | --- |
-| PDF (berteks), DOCX, PPTX, XLSX, CSV, JSON, TXT | **Lokal** di komputermu, cepat, tanpa internet |
-| Gambar (PNG, JPG, WEBP, dll) | Lewat **AI** (Gemini), file dikirim ke Google |
-| PDF hasil scan, atau PDF yang ingin hasilnya lebih rapi | Centang **"Pakai AI"** (maks. sekitar 18 MB) |
+| Parafrase | Mengganti struktur kalimat dan pilihan kata dengan makna yang sama |
+| Humanize (natural) | Memoles tulisan agar terdengar lebih natural: variasi panjang kalimat, mengurangi frasa klise dan penghubung yang berulang |
 
-Hasil konversi tampil sebagai pratinjau; gunakan **Salin** atau **Simpan .md…**. Centang **"Simpan otomatis di samping file asli"** agar `nama.pdf` langsung menjadi `nama.md` di folder yang sama (file yang sudah ada tidak pernah ditimpa).
+Gaya: Standar, Formal / akademik, Santai, Ringkas. Makna, fakta, angka, istilah teknis, kutipan, dan sitasi dipertahankan; program tidak menambahkan kesalahan ketik atau trik lain. Teks panjang (sampai 40.000 karakter) diproses per bagian dengan progres yang terlihat. Fitur ini membutuhkan API key dan mengirim teks yang kamu masukkan ke Google Gemini API.
 
-Konversi lokal bersifat sederhana: judul, daftar, dan tabel dipertahankan sebisanya, tetapi tata letak PDF yang rumit (kolom, rumus) lebih baik lewat mode AI.
+**Penting:** mode ini memoles gaya tulisan dan **tidak menjamin hasilnya lolos detektor AI atau pemeriksa plagiarisme**. Detektor tidak selalu akurat, dan hasilnya tetap perlu kamu baca ulang.
 
 ## Hotkey bawaan
 
@@ -54,6 +73,7 @@ Konversi lokal bersifat sederhana: judul, daftar, dan tabel dipertahankan sebisa
 | `Ctrl+Alt+A` | Screenshot layar penuh dan minta jawaban AI |
 | `Ctrl+Alt+S` | Pilih area layar, lalu minta jawaban AI |
 | `Ctrl+Alt+C` | Buka converter file |
+| `Ctrl+Alt+R` | Buka Tulis ulang (teks di clipboard otomatis dimasukkan) |
 | `Ctrl+Alt+H` | Tampilkan / sembunyikan jendela |
 | `Ctrl+Alt+M` | Ganti mode (Direct → Jelaskan → Terjemah) |
 | `Ctrl+Alt+Q` | Keluar |
@@ -64,6 +84,7 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 
 - **Setiap kali kamu menekan hotkey, screenshot (layar utama penuh atau area yang kamu pilih) dikirim ke Google Gemini API.** Pertanyaan lanjutan memakai konteks screenshot yang sama. Jangan gunakan saat ada informasi sensitif di layar (kata sandi, data pribadi, dokumen rahasia).
 - API key disimpan sebagai **teks biasa** di `%APPDATA%\FloatingAI\config.json`. Jangan membagikan file itu, dan jangan menulis API key langsung di kode.
+- Fitur **Tulis ulang** mengirim teks yang kamu masukkan ke Google Gemini API.
 - Konversi file **lokal** tidak mengirim apa pun ke internet. Konversi **gambar** dan mode **"Pakai AI"** mengirim isi file ke Google Gemini API.
 - Program tidak mengirim data ke server lain selain Google (untuk jawaban) dan GitHub (untuk cek update, bisa dimatikan di Pengaturan).
 
@@ -88,10 +109,12 @@ Rilis resmi dibangun otomatis oleh GitHub Actions, lihat [RELEASING.md](RELEASIN
 
 | Masalah | Solusi |
 | --- | --- |
+| Error `403 PERMISSION_DENIED` / "free tier is not available for this project" | Ini pembatasan di akun/project Google milik API key itu, bukan kerusakan program, dan bisa terjadi pada akun tertentu meski key-nya valid. Coba: (1) verifikasi usia akun Google (Info pribadi → tanggal lahir), lalu buat API key baru di [AI Studio](https://aistudio.google.com/apikey); (2) buka halaman Rate Limit di AI Studio, jika project bertanda "Free tier unavailable" akunnya perlu ditinjau Google; (3) pakai akun Google lain, atau aktifkan billing/kredit. Klik **Tes koneksi** di Pengaturan: jika tertulis "API key dikenali Google ✓, tetapi pemanggilan model ditolak", berarti key-nya benar dan masalahnya ada di akses free tier. |
 | Error `404 NOT_FOUND` / model tidak ditemukan | Google sesekali menghentikan model lama. Ganti nama model di Pengaturan, lalu klik **Tes koneksi**. |
 | Hotkey tidak bereaksi | Mungkin bentrok dengan aplikasi lain. Ubah hotkey di Pengaturan. |
 | Windows SmartScreen / antivirus memberi peringatan | `.exe` belum ditandatangani digital, dan program memakai hotkey global sehingga kadang dicurigai. Bandingkan checksum SHA256 di halaman Release, atau jalankan dari source. |
 | Seret & lepas file tidak bereaksi | Klik kotak converter untuk memilih file lewat dialog. Jangan jalankan program dan Explorer dengan hak akses berbeda (mis. salah satunya "Run as administrator"), karena Windows memblokir seret & lepas di antara keduanya. |
+| Word/PowerPoint/Excel → PDF hasilnya sederhana | Pasang Microsoft Office atau LibreOffice (gratis); program memakainya otomatis dan hasilnya jauh lebih akurat. |
 | Ikon tray tidak terlihat | Klik panah `^` di taskbar, atau seret ikon ke area utama. |
 | Terjadi error yang tidak jelas | Lihat log di `%APPDATA%\FloatingAI\app.log`. |
 
@@ -103,7 +126,7 @@ Issue dan pull request sangat diterima. Untuk perubahan besar, buka issue dulu a
 
 ## Catatan penggunaan
 
-Program ini adalah alat bantu membaca, menerjemahkan, dan memahami isi layar. Kamu bertanggung jawab atas cara memakainya. Patuhi aturan platform, sekolah, kampus, dan ujian yang kamu ikuti: banyak ujian melarang bantuan AI, dan pelanggaran integritas akademik dapat berujung sanksi. Jawaban AI bisa keliru, jadi periksa kembali sebelum dipakai. Penulis tidak bertanggung jawab atas penyalahgunaan program ini.
+Program ini adalah alat bantu membaca, menerjemahkan, dan memahami isi layar. Kamu bertanggung jawab atas cara memakainya. Patuhi aturan platform, sekolah, kampus, dan ujian yang kamu ikuti: banyak ujian melarang bantuan AI, dan pelanggaran integritas akademik dapat berujung sanksi. Jawaban AI bisa keliru, jadi periksa kembali sebelum dipakai. Fitur Tulis ulang (Parafrase/Humanize) ditujukan untuk memoles tulisanmu sendiri; banyak institusi mengatur penggunaan AI pada tugas, jadi ikuti aturan yang berlaku dan cantumkan bantuan AI bila diwajibkan. Penulis tidak bertanggung jawab atas penyalahgunaan program ini.
 
 ## Lisensi
 
