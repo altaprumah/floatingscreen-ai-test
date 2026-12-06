@@ -305,12 +305,12 @@ def convert_with_ai(client, model: str, path) -> str:
     path = Path(path)
     ext = path.suffix.lower()
     if ext == ".pdf":
-        from google.genai import types
+        from gemini import Part
         data = path.read_bytes()
         if len(data) > AI_MAX_BYTES:
             raise ValueError("PDF terlalu besar untuk mode AI (maks sekitar 18 MB). "
                              "Matikan opsi AI untuk konversi lokal.")
-        part = types.Part.from_bytes(data=data, mime_type="application/pdf")
+        part = Part.from_bytes(data, "application/pdf")
     elif ext in IMAGE_EXT:
         from PIL import Image
         img = Image.open(path)

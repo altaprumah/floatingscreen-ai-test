@@ -5,6 +5,16 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [2.5.0] - 2026-12-05
+### Ditambahkan
+- **Pembaruan otomatis** dari GitHub Releases: program memberi tahu saat ada versi baru; tombol **Perbarui sekarang** mengunduh, memverifikasi checksum SHA-256, memasang, lalu memulai ulang sendiri. Ada juga **Lewati versi ini** dan opsi **Pasang update otomatis** di Pengaturan.
+- **Changelog di dalam program**: terbuka otomatis hanya sekali, saat pertama kali program berjalan setelah update. Selanjutnya bisa dilihat lewat menu tray **Apa yang baru…** atau Pengaturan → **Lihat changelog**.
+- Catatan rilis di halaman GitHub Releases kini diambil dari `CHANGELOG.md`.
+### Diubah
+- **Performa:** klien Gemini ringan berbasis REST menggantikan library `google-genai` (RAM saat diam turun dari sekitar 76 MB ke sekitar 50 MB pada pengukuran di Linux, startup lebih cepat, ukuran `.exe` jauh lebih kecil).
+- Screenshot dikirim sebagai JPEG (lebih kecil dari PNG), impor `mss` ditunda sampai dipakai, pengecekan antrean lebih jarang saat program diam, dan memori dirapikan saat jendela tersembunyi.
+- Dependensi `google-genai` dihapus.
+
 ## [2.4.0] - 2026-12-04
 ### Ditambahkan
 - **Tulis ulang teks** (tombol baru di toolbar, hotkey `Ctrl+Alt+R`, menu tray): mode **Parafrase** dan **Humanize (natural)**, gaya Standar / Formal / Santai / Ringkas, dan bahasa hasil (sama seperti teks / Indonesia / English).

@@ -27,24 +27,24 @@ import sys
 import threading
 import time
 import tkinter as tk
-import urllib.request
 import webbrowser
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
-import mss
 import pystray
-from google import genai
 from PIL import Image, ImageDraw, ImageFont
 from pynput import keyboard
 
 import converters as cv
+import gemini
 import rewrite as rw
+import changelog
+import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "2.4.0"
+__version__ = "2.5.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -80,6 +80,9 @@ DEFAULTS = {
     "auto_hide_seconds": 0,
     "autostart": False,
     "check_updates": True,
+    "auto_update": False,
+    "last_seen_version": "",
+    "skip_version": "",
     "win_w": None, "win_h": None, "win_x": None, "win_y": None,
 }
 
@@ -112,6 +115,11 @@ MODES = {
 }
 
 events: "queue.Queue[tuple]" = queue.Queue()
+
+
+def post(ev: tuple) -> None:
+    """Kirim kejadian ke jendela utama dari thread mana pun (diambil oleh App.poll)."""
+    events.put(ev)
 SCALE = 1.0
 
 
@@ -157,6 +165,7 @@ log = logging.getLogger("floatingai")
 class Config:
     def __init__(self):
         self.data = dict(DEFAULTS)
+        self.existed = CONFIG_PATH.exists()      # True = program ini pernah dipakai sebelumnya
         self.load()
 
     def __getitem__(self, key):
@@ -208,14 +217,32 @@ def enable_dpi_awareness():
             pass
 
 
-def acquire_single_instance():
-    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        s.bind(("127.0.0.1", LOCK_PORT))
-        s.listen(1)
-        return s
-    except OSError:
-        return None
+def trim_memory():
+    """Kumpulkan sampah Python dan (di Windows) lepaskan working set yang tidak terpakai."""
+    import gc
+    gc.collect()
+    if sys.platform == "win32":
+        try:
+            k = ctypes.windll.kernel32
+            k.SetProcessWorkingSetSize(ctypes.c_void_p(-1), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def acquire_single_instance(wait: float = 0.0):
+    """Ambil kunci satu-instance. wait > 0: coba lagi selama itu (dipakai setelah update)."""
+    deadline = time.time() + wait
+    while True:
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", LOCK_PORT))
+            s.listen(1)
+            return s
+        except OSError:
+            s.close()
+            if time.time() >= deadline:
+                return None
+            time.sleep(0.3)
 
 
 def set_autostart(enabled: bool):
@@ -330,6 +357,7 @@ def make_tool_icons(size: int) -> dict:
 
 def grab_screen() -> Image.Image:
     """Screenshot monitor utama dalam resolusi asli."""
+    import mss                      # ditunda: hanya dimuat saat pertama kali dipakai
     with mss.mss() as sct:
         shot = sct.grab(sct.monitors[1])
         return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
@@ -346,6 +374,9 @@ def friendly_error(e: Exception) -> str:
     low = s.lower()
     if "API_KEY_INVALID" in s or ("api key" in low and "valid" in low):
         return "API key tidak valid. Periksa lagi di Pengaturan (⚙)."
+    if "BLOCKED" in s:
+        return ("Gemini memblokir permintaan ini (kebijakan keamanan).\n"
+                "Ubah isi layar/teks lalu coba lagi.")
     if "PERMISSION_DENIED" in s:
         if "free tier" in low:
             return ("Google menolak: free tier Gemini tidak tersedia untuk project API key ini.\n"
@@ -372,23 +403,6 @@ def friendly_error(e: Exception) -> str:
     if any(k in low for k in ("connect", "timeout", "resolve", "network", "getaddrinfo")):
         return "Tidak bisa terhubung ke server Gemini. Periksa koneksi internet."
     return f"Terjadi kesalahan:\n{s[:400]}"
-
-
-def parse_version(v: str) -> tuple:
-    return tuple(int(x) for x in re.findall(r"\d+", v)[:3])
-
-
-def check_update():
-    """Kembalikan (versi_terbaru, url) jika ada rilis lebih baru di GitHub, selain itu None."""
-    req = urllib.request.Request(
-        f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest",
-        headers={"User-Agent": APP_NAME, "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=10) as r:
-        data = json.loads(r.read().decode("utf-8"))
-    tag = data.get("tag_name", "")
-    if tag and parse_version(tag) > parse_version(__version__):
-        return tag, data.get("html_url", f"https://github.com/{GITHUB_REPO}/releases")
-    return None
 
 
 # ============================== HOTKEY ==============================
@@ -473,6 +487,7 @@ class AreaSelector:
         self.done = False
         W, H = raw.size
         self.W, self.H = W, H
+        import mss
         with mss.mss() as sct:
             mon = sct.monitors[1]
 
@@ -1030,6 +1045,169 @@ class RewritePanel(tk.Frame):
         self.set_status("Hasil dijadikan teks asli. Pilih mode lalu tulis ulang lagi.", MUTED)
 
 
+# ============================== DIALOG: CHANGELOG & UPDATE ==============================
+def setup_note_tags(w, size: int = 10):
+    w.tag_configure("ver", foreground=ACCENT, font=(FONT, size + 3, "bold"), spacing1=px(10), spacing3=px(2))
+    w.tag_configure("date", foreground=MUTED, font=(FONT, size - 1))
+    w.tag_configure("h", foreground=FG, font=(FONT, size, "bold"), spacing1=px(8), spacing3=px(2))
+    w.tag_configure("li", lmargin1=px(8), lmargin2=px(22), spacing3=px(2))
+    w.tag_configure("p", spacing3=px(3))
+
+
+def render_notes(w, md: str):
+    """Tampilkan Markdown sederhana (judul ###, butir -, **tebal**) ke widget Text."""
+    for line in md.splitlines():
+        t = line.rstrip()
+        if not t.strip():
+            continue
+        t = re.sub(r"\*\*(.+?)\*\*", r"\1", t)
+        t = re.sub(r"`([^`]*)`", r"\1", t)
+        m = re.match(r"^#{2,6}\s+(.*)$", t)
+        if m:
+            w.insert("end", m.group(1) + "\n", "h")
+        elif re.match(r"^\s*[-*]\s+", t):
+            w.insert("end", "•  " + re.sub(r"^\s*[-*]\s+", "", t) + "\n", "li")
+        else:
+            w.insert("end", t.strip() + "\n", "p")
+
+
+def _dialog(app: "App", title: str, w_px: int, h_px: int):
+    win = tk.Toplevel(app.root)
+    win.title(title)
+    win.configure(bg=BG)
+    win.attributes("-topmost", True)
+    sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+    W, H = px(w_px), min(px(h_px), int(sh * 0.85))
+    win.geometry(f"{W}x{H}+{(sw - W) // 2}+{max(0, (sh - H) // 3)}")
+    return win
+
+
+def _btn(parent, text, cmd, primary=False):
+    b = tk.Button(parent, text=text, command=cmd, relief="flat", cursor="hand2",
+                  bg=ACCENT if primary else BAR, fg=BG if primary else FG,
+                  activebackground="#b4befe" if primary else "#45475a",
+                  activeforeground=BG if primary else FG, padx=px(16),
+                  font=(FONT, 10, "bold" if primary else "normal"))
+    return b
+
+
+class ChangelogDialog:
+    """Daftar perubahan. Terbuka otomatis hanya saat pertama kali setelah update; selain itu atas permintaan."""
+
+    def __init__(self, app: "App", entries: list, title: str):
+        self.app = app
+        self.win = w = _dialog(app, "Floating AI — Perubahan", 520, 500)
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        tk.Label(w, text=title, bg=BG, fg=FG, font=(FONT, 13, "bold"), anchor="w").pack(
+            fill="x", padx=px(16), pady=(px(14), px(6)))
+        foot = tk.Frame(w, bg=BG)
+        foot.pack(side="bottom", fill="x", padx=px(16), pady=px(12))
+        _btn(foot, "Tutup", self.close, primary=True).pack(side="right")
+        self.text = ScrolledText(w, wrap="word", bg=FIELD, fg=FG, relief="flat", borderwidth=0,
+                                 highlightthickness=0, padx=px(12), pady=px(8), font=(FONT, 10))
+        self.text.pack(fill="both", expand=True, padx=px(16))
+        setup_note_tags(self.text)
+        for e in entries:
+            self.text.insert("end", f"Versi {e.version}", "ver")
+            if e.date:
+                self.text.insert("end", f"   {e.date}", "date")
+            self.text.insert("end", "\n")
+            render_notes(self.text, e.body)
+        if not entries:
+            self.text.insert("end", "Belum ada catatan perubahan.", "p")
+        self.text.configure(state="disabled")
+
+    def close(self):
+        self.app.changelog_win = None
+        self.win.destroy()
+
+
+class UpdateDialog:
+    """Pembaruan tersedia: catatan rilis, tombol Perbarui sekarang / Nanti / Lewati, dan progres unduhan."""
+
+    def __init__(self, app: "App", info):
+        self.app, self.info = app, info
+        self.can = updater.can_self_update() and bool(info.exe_url)
+        self.win = w = _dialog(app, "Floating AI — Pembaruan", 520, 500)
+        w.protocol("WM_DELETE_WINDOW", self.close)
+        tk.Label(w, text="Pembaruan tersedia", bg=BG, fg=ACCENT, font=(FONT, 13, "bold"),
+                 anchor="w").pack(fill="x", padx=px(16), pady=(px(14), 0))
+        tk.Label(w, text=f"Versi {info.tag} siap diunduh (kamu memakai v{__version__}).", bg=BG, fg=FG,
+                 font=(FONT, 10), anchor="w").pack(fill="x", padx=px(16), pady=(0, px(6)))
+
+        foot = tk.Frame(w, bg=BG)
+        foot.pack(side="bottom", fill="x", padx=px(16), pady=px(12))
+        self.btn_main = _btn(foot, "Perbarui sekarang" if self.can else "Buka halaman rilis",
+                             self.on_update, primary=True)
+        self.btn_main.pack(side="right")
+        self.btn_later = _btn(foot, "Nanti", self.close)
+        self.btn_later.pack(side="right", padx=px(8))
+        self.btn_skip = _btn(foot, "Lewati versi ini", self.on_skip)
+        self.btn_skip.pack(side="left")
+
+        self.status = tk.Label(w, text="" if self.can else
+                               "Pembaruan otomatis hanya untuk program .exe di Windows. "
+                               "Unduh versi baru dari halaman rilis.",
+                               bg=BG, fg=MUTED, font=(FONT, 9), anchor="w", justify="left",
+                               wraplength=px(480))
+        self.status.pack(side="bottom", fill="x", padx=px(16))
+        self.pbar = ttk.Progressbar(w, mode="determinate", maximum=100)
+
+        self.text = ScrolledText(w, wrap="word", bg=FIELD, fg=FG, relief="flat", borderwidth=0,
+                                 highlightthickness=0, padx=px(12), pady=px(8), font=(FONT, 10))
+        self.text.pack(fill="both", expand=True, padx=px(16), pady=(0, px(8)))
+        setup_note_tags(self.text)
+        if info.notes:
+            render_notes(self.text, info.notes)
+        else:
+            self.text.insert("end", "Rilis ini tidak menyertakan catatan perubahan.", "p")
+        self.text.configure(state="disabled")
+
+    def _set_buttons(self, enabled: bool):
+        for b in (self.btn_main, self.btn_later, self.btn_skip):
+            b.config(state="normal" if enabled else "disabled")
+
+    def begin(self):
+        self._set_buttons(False)
+        self.status.config(text="Menyiapkan unduhan…", fg=AMBER)
+
+    def on_update(self):
+        if not self.can:
+            webbrowser.open(self.info.html_url)
+            self.close()
+            return
+        self.begin()
+        self.app.start_update(self.info, self)
+
+    def on_skip(self):
+        self.app.cfg["skip_version"] = self.info.tag
+        self.app.cfg.save()
+        self.close()
+
+    def set_progress(self, done: int, total: int):
+        if not self.pbar.winfo_ismapped():
+            self.pbar.pack(side="bottom", fill="x", padx=px(16), pady=(0, px(4)))
+        mb = 1024 * 1024
+        if total:
+            self.pbar["value"] = done * 100 / total
+            self.status.config(text=f"Mengunduh… {done / mb:.1f} / {total / mb:.1f} MB", fg=AMBER)
+        else:
+            self.status.config(text=f"Mengunduh… {done / mb:.1f} MB", fg=AMBER)
+
+    def installing(self):
+        self.pbar["value"] = 100
+        self.status.config(text="Memasang dan memulai ulang…", fg=GREEN)
+
+    def fail(self, msg: str):
+        self._set_buttons(True)
+        self.btn_main.config(text="Coba lagi" if self.can else "Buka halaman rilis")
+        self.status.config(text=msg, fg=RED)
+
+    def close(self):
+        self.app.update_dialog = None
+        self.win.destroy()
+
+
 # ============================== OVERLAY ==============================
 class Overlay:
     MIN_W, MIN_H = 340, 190
@@ -1403,6 +1581,7 @@ class Overlay:
             self.win.after_cancel(self._fade_job)
             self._fade_job = None
         self.win.withdraw()
+        self.win.after(2500, self.app.trim_memory)
 
     def toggle(self):
         self.hide() if self.is_visible() else self.show()
@@ -1548,8 +1727,17 @@ class SettingsWindow:
             self._check("Jalankan otomatis saat Windows start", self.v_auto)
         self.v_upd = tk.BooleanVar(value=bool(cfg["check_updates"]))
         self._check("Cek update otomatis saat program dibuka", self.v_upd)
-        tk.Label(frm, text=f"Floating AI v{__version__}", bg=BG, fg=MUTED,
-                 font=(FONT, 8)).grid(row=self.row, column=0, columnspan=2, sticky="w")
+        self.v_autoupd = tk.BooleanVar(value=bool(cfg["auto_update"]))
+        self._check("Pasang update otomatis (program restart sendiri)", self.v_autoupd)
+        vf = tk.Frame(frm, bg=BG)
+        vf.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
+        tk.Label(vf, text=f"Floating AI v{__version__}", bg=BG, fg=MUTED, font=(FONT, 8)).pack(side="left")
+        for text, cmd in (("Lihat changelog", lambda: app.show_changelog(changelog.load(), "Riwayat perubahan")),
+                          ("Cek update sekarang", lambda: app.check_updates(manual=True))):
+            b = tk.Label(vf, text=text, bg=BAR, fg=FG, cursor="hand2", font=(FONT, 8, "bold"),
+                         padx=px(8), pady=px(2))
+            b.pack(side="left", padx=(px(8), 0))
+            b.bind("<Button-1>", lambda e, c=cmd: c())
         self.row += 1
 
         self._guard_wheel(frm)
@@ -1613,17 +1801,17 @@ class SettingsWindow:
         def run():
             known = False
             try:
-                c = genai.Client(api_key=key)
+                c = gemini.Client(api_key=key)
                 next(iter(c.models.list()), None)          # apakah key dikenali Google?
                 known = True
                 c.models.generate_content(model=model, contents="Balas hanya dengan satu kata: OK")
-                events.put(("test_result", True, "Terhubung ✓"))
+                post(("test_result", True, "Terhubung ✓"))
             except Exception as e:  # noqa: BLE001
                 log.exception("Tes koneksi gagal")
                 msg = friendly_error(e)
                 if known:
                     msg = "API key dikenali Google ✓, tetapi pemanggilan model ditolak.\n" + msg
-                events.put(("test_result", False, msg))
+                post(("test_result", False, msg))
         threading.Thread(target=run, daemon=True).start()
 
     def set_test(self, ok: bool, msg: str):
@@ -1659,6 +1847,7 @@ class SettingsWindow:
             return
         cfg["auto_copy"] = bool(self.v_copy.get())
         cfg["check_updates"] = bool(self.v_upd.get())
+        cfg["auto_update"] = bool(self.v_autoupd.get())
         cfg.data.update(hk)
 
         if sys.platform == "win32" and bool(self.v_auto.get()) != bool(cfg["autostart"]):
@@ -1694,6 +1883,9 @@ class App:
             log.exception("Drag & drop tidak tersedia; tombol 'Pilih file' tetap berfungsi")
         self.busy = False
         self.chat = None
+        self.update_dialog = None
+        self.changelog_win = None
+        self.update_busy = False
         self.conv_busy = False
         self.rw_busy = False
         self.quitting = False
@@ -1706,6 +1898,8 @@ class App:
         self.tray = self._make_tray()
 
         self.root.after(80, self.poll)
+        self.root.after(6000, self.trim_memory)
+        self.root.after(1800, self.maybe_show_whatsnew)
         if not self.cfg.api_key():
             self.root.after(500, self.open_settings)
         else:
@@ -1724,6 +1918,8 @@ class App:
         st.map("TCombobox", fieldbackground=[("readonly", FIELD)],
                foreground=[("readonly", FG)], selectbackground=[("readonly", FIELD)],
                selectforeground=[("readonly", FG)])
+        st.configure("Horizontal.TProgressbar", troughcolor=FIELD, background=ACCENT,
+                     bordercolor=BAR, lightcolor=ACCENT, darkcolor=ACCENT)
         self.root.option_add("*TCombobox*Listbox.background", FIELD)
         self.root.option_add("*TCombobox*Listbox.font", "{%s} 9" % FONT)
         self.root.option_add("*TCombobox*Listbox.foreground", FG)
@@ -1733,7 +1929,7 @@ class App:
     # ---------- hotkey ----------
     def _hotkey_mapping(self, source) -> dict:
         def put(*ev):
-            return lambda: events.put(ev)
+            return lambda: post(ev)
         return {
             source["hotkey_ask"]: put("ask"),
             source["hotkey_area"]: put("ask_area"),
@@ -1761,7 +1957,7 @@ class App:
     # ---------- tray ----------
     def _make_tray(self):
         def put(*ev):
-            return lambda: events.put(ev)
+            return lambda: post(ev)
 
         def mode_item(k, name):
             return pystray.MenuItem(name, put("set_mode", k),
@@ -1777,6 +1973,7 @@ class App:
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Pengaturan…", put("settings")),
             pystray.MenuItem("Cek update…", put("check_update")),
+            pystray.MenuItem("Apa yang baru…", put("show_changelog")),
             pystray.MenuItem("Mulai bersama Windows", put("autostart"),
                              checked=lambda item: bool(self.cfg["autostart"]),
                              visible=sys.platform == "win32"),
@@ -1807,26 +2004,116 @@ class App:
 
         def run():
             try:
-                events.put(("update_result", check_update(), manual))
+                post(("update_result", updater.fetch_latest(GITHUB_REPO, __version__), manual))
             except Exception:  # noqa: BLE001
                 log.exception("Cek update gagal")
-                events.put(("update_result", "error", manual))
+                post(("update_result", "error", manual))
         threading.Thread(target=run, daemon=True).start()
 
     def on_update_result(self, res, manual: bool):
         if res == "error":
             if manual:
-                self._notify("Gagal memeriksa update. Periksa koneksi internet; atau repo masih private / belum ada rilis.")
+                self._notify("Gagal memeriksa update. Periksa koneksi internet; "
+                             "atau repo masih private / belum ada rilis.")
         elif res:
-            tag, url = res
-            self._notify(f"Versi {tag} tersedia. Buka ikon tray → Cek update… untuk mengunduh.")
-            if manual:
-                webbrowser.open(url)
+            if not manual and res.tag == self.cfg["skip_version"]:
+                return
+            busy = self.busy or self.conv_busy or self.rw_busy
+            self.show_update_dialog(res)
+            if (not manual and self.cfg["auto_update"] and updater.can_self_update()
+                    and res.exe_url and not busy and self.update_dialog is not None):
+                self.update_dialog.begin()
+                self.start_update(res, self.update_dialog)
         elif manual:
             self._notify(f"Kamu sudah memakai versi terbaru (v{__version__}).")
 
+    def show_update_dialog(self, info):
+        if self.update_dialog is not None:
+            try:
+                self.update_dialog.win.lift()
+                return
+            except tk.TclError:
+                self.update_dialog = None
+        self.update_dialog = UpdateDialog(self, info)
+
+    def start_update(self, info, dialog):
+        if self.update_busy:
+            return
+        exe = updater.current_exe()
+        problem = None
+        if not (updater.can_self_update() and info.exe_url):
+            problem = "Pembaruan otomatis tidak tersedia di sini. Unduh dari halaman rilis."
+        elif not updater.dir_writable(exe.parent):
+            problem = ("Folder program tidak bisa ditulis. Pindahkan FloatingAI.exe ke folder biasa "
+                       "(misalnya Documents) atau unduh manual dari halaman rilis.")
+        if problem:
+            dialog.fail(problem) if dialog else self._notify(problem)
+            return
+        self.update_busy = True
+        threading.Thread(target=self._update_worker, args=(info, exe), daemon=True).start()
+
+    def _update_worker(self, info, exe):
+        dest = exe.with_name(exe.stem + ".new")
+        try:
+            sha = updater.resolve_sha256(info)
+            updater.download(info.exe_url, dest, sha,
+                             progress=lambda d, t: post(("update_progress", d, t)))
+            post(("update_ready", str(dest)))
+        except updater.UpdateError as e:
+            post(("update_failed", str(e)))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Pembaruan gagal diunduh")
+            post(("update_failed", f"Gagal mengunduh pembaruan: {e}"))
+
+    def install_update(self, new_path):
+        exe = updater.current_exe()
+        if self.update_dialog is not None:
+            self.update_dialog.installing()
+            self.root.update_idletasks()
+        try:
+            updater.apply_update(Path(new_path), exe)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Gagal memasang pembaruan")
+            self.update_busy = False
+            msg = f"Gagal memasang pembaruan: {e}"
+            self.update_dialog.fail(msg) if self.update_dialog is not None else self._notify(msg)
+            return
+        try:
+            updater.relaunch(exe)
+        except Exception:  # noqa: BLE001
+            log.exception("Gagal menjalankan versi baru")
+            self._notify("Versi baru sudah terpasang. Buka Floating AI lagi dari file-nya.")
+        self.quit()
+
+    def show_changelog(self, entries, title: str):
+        if self.changelog_win is not None:
+            try:
+                self.changelog_win.close()
+            except tk.TclError:
+                self.changelog_win = None
+        self.changelog_win = ChangelogDialog(self, entries, title)
+
+    def maybe_show_whatsnew(self):
+        """Tampilkan perubahan otomatis hanya sekali, saat pertama kali program berjalan setelah update."""
+        last, cur = self.cfg["last_seen_version"], __version__
+        if last == cur:
+            return
+        self.cfg["last_seen_version"] = cur
+        self.cfg.save()
+        entries = changelog.load()
+        if last and updater.parse_version(last) < updater.parse_version(cur):
+            shown = changelog.entries_since(entries, last, cur)
+        elif not last and self.cfg.existed:        # pengguna lama dari versi yang belum mencatat versi
+            e = changelog.entry_for(entries, cur)
+            shown = [e] if e else []
+        else:                                      # instalasi baru: tidak perlu "apa yang baru"
+            shown = []
+        if shown:
+            self.show_changelog(shown, f"Baru di versi {cur}")
+
     # ---------- loop event ----------
     def poll(self):
+        """Ambil kejadian dari thread lain. Rapat saat ada aktivitas, jarang saat benar-benar diam."""
         try:
             while True:
                 self.handle(events.get_nowait())
@@ -1835,7 +2122,8 @@ class App:
         except Exception:  # noqa: BLE001
             log.exception("Error saat memproses event")
         if not self.quitting:
-            self.root.after(80, self.poll)
+            active = self.busy or self.conv_busy or self.rw_busy or self.overlay.is_visible()
+            self.root.after(60 if active else 250, self.poll)
 
     def handle(self, ev: tuple):
         kind = ev[0]
@@ -1881,6 +2169,19 @@ class App:
             self.overlay.show_view("convert")
         elif kind == "check_update":
             self.check_updates(manual=True)
+        elif kind == "show_changelog":
+            self.show_changelog(changelog.load(), "Riwayat perubahan")
+        elif kind == "update_progress":
+            if self.update_dialog is not None:
+                self.update_dialog.set_progress(ev[1], ev[2])
+        elif kind == "update_ready":
+            self.install_update(ev[1])
+        elif kind == "update_failed":
+            self.update_busy = False
+            if self.update_dialog is not None:
+                self.update_dialog.fail(ev[1])
+            else:
+                self._notify(ev[1])
         elif kind == "update_result":
             self.on_update_result(*ev[1:])
         elif kind == "test_result":
@@ -1939,17 +2240,14 @@ class App:
     def _worker(self, img, key, model, prompt):
         t0 = time.time()
         try:
-            client = genai.Client(api_key=key)
+            client = gemini.Client(api_key=key)
             chat = client.chats.create(model=model)
-            # Jaga klien tetap hidup selama chat dipakai. Tanpa ini, klien dibuang
-            # begitu fungsi selesai dan pertanyaan lanjutan gagal: "client has been closed".
-            chat._floating_client = client
             resp = chat.send_message([img, prompt])
             text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
-            events.put(("answer", text, True, time.time() - t0, chat))
+            post(("answer", text, True, time.time() - t0, chat))
         except Exception as e:  # noqa: BLE001
             log.exception("Panggilan Gemini gagal")
-            events.put(("answer", friendly_error(e), False, time.time() - t0))
+            post(("answer", friendly_error(e), False, time.time() - t0))
 
     def send_followup(self, text: str):
         if self.busy:
@@ -1969,10 +2267,14 @@ class App:
         try:
             resp = chat.send_message(prompt)
             text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
-            events.put(("followup_answer", text, True, time.time() - t0))
+            post(("followup_answer", text, True, time.time() - t0))
         except Exception as e:  # noqa: BLE001
             log.exception("Pertanyaan lanjutan gagal")
-            events.put(("followup_answer", friendly_error(e), False, time.time() - t0))
+            post(("followup_answer", friendly_error(e), False, time.time() - t0))
+
+    def trim_memory(self):
+        if not self.overlay.is_visible():
+            trim_memory()
 
     def open_converter(self):
         self.overlay.show()
@@ -2000,7 +2302,7 @@ class App:
             if not key:
                 raise ValueError("Mode AI butuh API key. Isi di Pengaturan (⚙).")
             if "c" not in holder:
-                holder["c"] = genai.Client(api_key=key)
+                holder["c"] = gemini.Client(api_key=key)
             return holder["c"]
 
         ctx = cv.Ctx(get_client=get_client, model=model, use_ai=options["ai"],
@@ -2011,7 +2313,7 @@ class App:
         except Exception as e:  # noqa: BLE001
             log.exception("Konversi gagal total")
             results = [cv.Result(paths[0], error=str(e) or type(e).__name__)]
-        events.put(("convert_result", results, time.time() - t0))
+        post(("convert_result", results, time.time() - t0))
 
     def open_rewrite(self):
         self.overlay.show()
@@ -2036,16 +2338,16 @@ class App:
     def _rewrite_worker(self, text, mode, style, lang, key, model):
         t0 = time.time()
         try:
-            client = genai.Client(api_key=key)            # hidup selama fungsi ini berjalan
+            client = gemini.Client(api_key=key)            # hidup selama fungsi ini berjalan
             out = rw.rewrite_text(client, model, text, mode, style, lang,
-                                  progress=lambda i, n: events.put(("rewrite_progress", i, n)))
-            events.put(("rewrite_result", out, True, time.time() - t0,
+                                  progress=lambda i, n: post(("rewrite_progress", i, n)))
+            post(("rewrite_result", out, True, time.time() - t0,
                         rw.word_count(text), rw.word_count(out)))
         except ValueError as e:                            # kesalahan yang bisa dijelaskan ke pengguna
-            events.put(("rewrite_result", str(e), False, time.time() - t0, 0, 0))
+            post(("rewrite_result", str(e), False, time.time() - t0, 0, 0))
         except Exception as e:  # noqa: BLE001
             log.exception("Tulis ulang gagal")
-            events.put(("rewrite_result", friendly_error(e), False, time.time() - t0, 0, 0))
+            post(("rewrite_result", friendly_error(e), False, time.time() - t0, 0, 0))
 
     def cycle_mode(self):
         keys = list(MODES)
@@ -2110,12 +2412,14 @@ def main():
         return
     setup_logging()
     enable_dpi_awareness()
-    lock = acquire_single_instance()
+    lock = acquire_single_instance(wait=15 if "--after-update" in sys.argv else 0)
     if lock is None:
         r = tk.Tk()
         r.withdraw()
         messagebox.showinfo("Floating AI", "Floating AI sudah berjalan.\nCek ikon di system tray.")
         return
+    if getattr(sys, "frozen", False):
+        updater.cleanup_old(updater.current_exe())          # sisa versi lama dari update sebelumnya
     try:
         App().run()
     except Exception:  # noqa: BLE001

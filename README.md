@@ -20,7 +20,9 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 - **Jendela nyaman:** bisa digeser dan di-resize, transparan, ukuran font bisa diatur, tombol Salin, auto-sembunyi
 - **System tray:** kontrol penuh tanpa membuka terminal
 - **Pengaturan lengkap:** API key, model, hotkey (cukup tekan kombinasinya), tampilan, tombol *Tes koneksi*
-- **Jalan otomatis** saat Windows start (opsional) dan **cek update** otomatis
+- **Pembaruan otomatis** dari GitHub Releases (unduh, verifikasi checksum, pasang, restart sendiri) dan **changelog** di dalam program
+- **Jalan otomatis** saat Windows start (opsional)
+- **Ringan:** terhubung ke Gemini langsung lewat REST tanpa library AI tambahan, jadi pemakaian RAM dan ukuran `.exe` kecil
 - Ringan, tanpa instalasi: cukup satu file `.exe`
 
 ## Unduh dan pakai (Windows)
@@ -66,6 +68,14 @@ Gaya: Standar, Formal / akademik, Santai, Ringkas. Makna, fakta, angka, istilah 
 
 **Penting:** mode ini memoles gaya tulisan dan **tidak menjamin hasilnya lolos detektor AI atau pemeriksa plagiarisme**. Detektor tidak selalu akurat, dan hasilnya tetap perlu kamu baca ulang.
 
+## Pembaruan otomatis dan changelog
+
+Saat dibuka, program memeriksa rilis terbaru di GitHub. Jika ada, muncul jendela berisi catatan perubahan dengan tombol **Perbarui sekarang** (unduh → verifikasi checksum SHA-256 → pasang → program restart sendiri), **Nanti**, atau **Lewati versi ini**. Di **Pengaturan** kamu bisa mengaktifkan **Pasang update otomatis** agar proses itu berjalan tanpa bertanya, atau mematikan pengecekan sama sekali. Menu tray **Cek update…** memeriksa kapan saja.
+
+**Changelog** terbuka otomatis **hanya sekali**, saat pertama kali program berjalan setelah update. Setelahnya bisa dibuka lewat menu tray **Apa yang baru…** atau Pengaturan → **Lihat changelog**.
+
+Syarat pembaruan otomatis: program berupa **`FloatingAI.exe` di Windows** (bukan dijalankan dari source), folder program **bisa ditulis** (jangan di `C:\Program Files`), dan repo/rilisnya **publik**. File hanya dipasang jika checksum-nya cocok, tetapi `.exe` belum ditandatangani digital. Jika syaratnya tidak terpenuhi, tombolnya menjadi **Buka halaman rilis** untuk unduh manual.
+
 ## Hotkey bawaan
 
 | Hotkey | Fungsi |
@@ -86,7 +96,7 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 - API key disimpan sebagai **teks biasa** di `%APPDATA%\FloatingAI\config.json`. Jangan membagikan file itu, dan jangan menulis API key langsung di kode.
 - Fitur **Tulis ulang** mengirim teks yang kamu masukkan ke Google Gemini API.
 - Konversi file **lokal** tidak mengirim apa pun ke internet. Konversi **gambar** dan mode **"Pakai AI"** mengirim isi file ke Google Gemini API.
-- Program tidak mengirim data ke server lain selain Google (untuk jawaban) dan GitHub (untuk cek update, bisa dimatikan di Pengaturan).
+- Program tidak mengirim data ke server lain selain Google (untuk jawaban) dan GitHub (untuk cek dan unduh update, bisa dimatikan di Pengaturan). Pengecekan hanya membaca informasi rilis publik; tidak ada data pribadimu yang dikirim.
 
 ## Jalankan dari source
 
@@ -115,6 +125,8 @@ Rilis resmi dibangun otomatis oleh GitHub Actions, lihat [RELEASING.md](RELEASIN
 | Windows SmartScreen / antivirus memberi peringatan | `.exe` belum ditandatangani digital, dan program memakai hotkey global sehingga kadang dicurigai. Bandingkan checksum SHA256 di halaman Release, atau jalankan dari source. |
 | Seret & lepas file tidak bereaksi | Klik kotak converter untuk memilih file lewat dialog. Jangan jalankan program dan Explorer dengan hak akses berbeda (mis. salah satunya "Run as administrator"), karena Windows memblokir seret & lepas di antara keduanya. |
 | Word/PowerPoint/Excel → PDF hasilnya sederhana | Pasang Microsoft Office atau LibreOffice (gratis); program memakainya otomatis dan hasilnya jauh lebih akurat. |
+| "Gagal memeriksa update" | Penyebab paling umum: repo masih **private** (GitHub tidak mengizinkan akses tanpa login) atau belum ada rilis. Pastikan repo publik dan ada rilis berisi `FloatingAI.exe`. |
+| Update gagal: "Folder program tidak bisa ditulis" | Pindahkan `FloatingAI.exe` ke folder biasa (mis. Documents), atau unduh versi baru manual dari halaman rilis. |
 | Ikon tray tidak terlihat | Klik panah `^` di taskbar, atau seret ikon ke area utama. |
 | Terjadi error yang tidak jelas | Lihat log di `%APPDATA%\FloatingAI\app.log`. |
 

@@ -18,11 +18,13 @@ echo.
 echo [3/4] Membangun FloatingAI.exe (bisa 1-3 menit)...
 python -m PyInstaller --noconfirm --clean --onefile --noconsole --name FloatingAI ^
   --icon icon.ico ^
-  --collect-submodules google.genai ^
-  --collect-data certifi ^
+  --add-data "CHANGELOG.md;." ^
   --collect-all tkinterdnd2 ^
   --collect-data docx ^
   --collect-data pptx ^
+  --collect-data reportlab ^
+  --collect-all pypdfium2 ^
+  --collect-all pypdfium2_raw ^
   --hidden-import pystray._win32 ^
   --hidden-import pynput.keyboard._win32 ^
   --hidden-import pynput.mouse._win32 ^

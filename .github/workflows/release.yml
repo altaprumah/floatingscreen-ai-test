@@ -26,6 +26,11 @@ jobs:
           echo "Versi di kode: $VER | tag: $GITHUB_REF_NAME"
           test "v$VER" = "$GITHUB_REF_NAME"
 
+      - name: Siapkan catatan rilis dari CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: python scripts/release_notes.py "$GITHUB_REF_NAME" RELEASE_NOTES.md
+
       - name: Build FloatingAI.exe
         shell: cmd
         run: build.bat
@@ -48,4 +53,4 @@ jobs:
           files: |
             dist/FloatingAI.exe
             dist/FloatingAI.exe.sha256.txt
-          generate_release_notes: true
+          body_path: RELEASE_NOTES.md
