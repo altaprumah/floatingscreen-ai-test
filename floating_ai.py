@@ -41,10 +41,12 @@ import converters as cv
 import gemini
 import rewrite as rw
 import changelog
+import theme
+import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "2.5.0"
+__version__ = "3.0.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -54,9 +56,21 @@ CONFIG_PATH = APP_DIR / "config.json"
 LOCK_PORT = 47653
 
 FONT = "Segoe UI"
-BG, BAR, FIELD = "#1e1e2e", "#313244", "#181825"
-FG, MUTED = "#cdd6f4", "#a6adc8"
-ACCENT, GREEN, AMBER, RED = "#89b4fa", "#a6e3a1", "#f9e2af", "#f38ba8"
+BG = BAR = FIELD = BORDER = FG = MUTED = ACCENT = ON_ACCENT = GREEN = AMBER = RED = HOVER = ACCENT_HOVER = ""
+
+
+def sync_theme(key: str = None):
+    """Pilih tema (atau pakai yang aktif) lalu perbarui konstanta warna global yang dipakai seluruh UI."""
+    global BG, BAR, FIELD, BORDER, FG, MUTED, ACCENT, ON_ACCENT, GREEN, AMBER, RED, HOVER, ACCENT_HOVER
+    p = theme.set_theme(key) if key else theme.cur
+    BG, BAR, FIELD, BORDER = p.bg, p.surface, p.field, p.border
+    FG, MUTED, ACCENT, ON_ACCENT = p.fg, p.muted, p.accent, p.on_accent
+    GREEN, AMBER, RED = p.green, p.amber, p.red
+    HOVER, ACCENT_HOVER = p.hover, p.accent_hover
+    return p
+
+
+sync_theme("matte")
 
 DEFAULTS = {
     "api_key": "",
@@ -83,6 +97,8 @@ DEFAULTS = {
     "auto_update": False,
     "last_seen_version": "",
     "skip_version": "",
+    "theme": "matte",
+    "onboarded": False,
     "win_w": None, "win_h": None, "win_x": None, "win_y": None,
 }
 
@@ -112,6 +128,12 @@ MODES = {
         "Tulis HANYA hasil terjemahan dalam Bahasa Indonesia; JANGAN menyalin atau "
         "menampilkan ulang teks aslinya. Jika teksnya sudah berbahasa Indonesia, "
         "terjemahkan ke Bahasa Inggris.")),
+}
+
+MODE_HINTS = {
+    "direct": "Jawaban singkat saja, tanpa penjelasan.",
+    "jelaskan": "Jawaban disertai penjelasan singkat.",
+    "terjemah": "Menerjemahkan teks di layar ke Bahasa Indonesia.",
 }
 
 events: "queue.Queue[tuple]" = queue.Queue()
@@ -271,11 +293,16 @@ def set_autostart(enabled: bool):
         winreg.CloseKey(key)
 
 
+def _rgba(c: str) -> tuple:
+    c = c.lstrip("#")
+    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16), 255
+
+
 def make_icon_image(size: int = 64) -> Image.Image:
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((1, 1, size - 2, size - 2), radius=size // 4,
-                        fill=(137, 180, 250, 255))
+                        fill=_rgba(theme.cur.accent))
     font = None
     for name in ("segoeuib.ttf", "arialbd.ttf", "DejaVuSans-Bold.ttf"):
         try:
@@ -286,9 +313,9 @@ def make_icon_image(size: int = 64) -> Image.Image:
     if font is None:
         font = ImageFont.load_default()
     try:
-        d.text((size / 2, size / 2), "AI", fill=(30, 30, 46, 255), font=font, anchor="mm")
+        d.text((size / 2, size / 2), "AI", fill=_rgba(theme.cur.on_accent), font=font, anchor="mm")
     except ValueError:
-        d.text((size * 0.3, size * 0.3), "AI", fill=(30, 30, 46, 255), font=font)
+        d.text((size * 0.3, size * 0.3), "AI", fill=_rgba(theme.cur.on_accent), font=font)
     return img
 
 
@@ -338,6 +365,19 @@ def _draw_icon(kind: str, color: str, size: int) -> Image.Image:
         poly((37, 73), (80, 30), (68, 18), (25, 61))
         poly((37, 73), (25, 61), (16, 82))
         line((42, 88), (84, 88), w=6)
+    elif kind == "close":       # tanda silang
+        line((24, 24), (72, 72), w=10)
+        line((72, 24), (24, 72), w=10)
+    elif kind == "gear":        # roda gigi (pengaturan)
+        import math
+        cx = cy = 48
+        d.ellipse([(cx - 25) * K, (cy - 25) * K, (cx + 25) * K, (cy + 25) * K], fill=color)
+        for k in range(8):
+            a = math.radians(k * 45)
+            ux, uy, vx, vy = math.cos(a), math.sin(a), -math.sin(a), math.cos(a)
+            poly((cx + ux * 20 + vx * 8, cy + uy * 20 + vy * 8), (cx + ux * 38 + vx * 8, cy + uy * 38 + vy * 8),
+                 (cx + ux * 38 - vx * 8, cy + uy * 38 - vy * 8), (cx + ux * 20 - vx * 8, cy + uy * 20 - vy * 8))
+        d.ellipse([(cx - 11) * K, (cy - 11) * K, (cx + 11) * K, (cy + 11) * K], fill=(0, 0, 0, 0))
     elif kind == "drop":        # panah turun ke nampan
         line((48, 10), (48, 52), w=10)
         poly((26, 42), (48, 68), (70, 42))
@@ -345,14 +385,16 @@ def _draw_icon(kind: str, color: str, size: int) -> Image.Image:
     return img.resize((size, size), Image.LANCZOS)
 
 
-def make_tool_icons(size: int) -> dict:
-    """Ikon toolbar: tiap tool punya versi normal dan hover."""
-    from PIL import ImageTk
-    icons = {k: (ImageTk.PhotoImage(_draw_icon(k, ACCENT, size)),
-                 ImageTk.PhotoImage(_draw_icon(k, FG, size)))
-             for k in ("scan", "area", "convert", "rewrite")}
-    icons["drop"] = ImageTk.PhotoImage(_draw_icon("drop", MUTED, int(size * 1.4)))
-    return icons
+_ICON_CACHE = {}
+
+
+def icon_photo(kind: str, color: str, size: int):
+    """Ikon (PhotoImage) per jenis/warna/ukuran; disimpan agar tidak hilang oleh garbage collector."""
+    key = (kind, color, size)
+    if key not in _ICON_CACHE:
+        from PIL import ImageTk
+        _ICON_CACHE[key] = ImageTk.PhotoImage(_draw_icon(kind, color, size))
+    return _ICON_CACHE[key]
 
 
 def grab_screen() -> Image.Image:
@@ -373,7 +415,7 @@ def friendly_error(e: Exception) -> str:
     s = str(e)
     low = s.lower()
     if "API_KEY_INVALID" in s or ("api key" in low and "valid" in low):
-        return "API key tidak valid. Periksa lagi di Pengaturan (⚙)."
+        return "API key tidak valid. Periksa lagi di Pengaturan (tombol roda gigi)."
     if "BLOCKED" in s:
         return ("Gemini memblokir permintaan ini (kebijakan keamanan).\n"
                 "Ubah isi layar/teks lalu coba lagi.")
@@ -381,7 +423,7 @@ def friendly_error(e: Exception) -> str:
         if "free tier" in low:
             return ("Google menolak: free tier Gemini tidak tersedia untuk project API key ini.\n"
                     "Ini pembatasan pada akun/project Google, bukan kerusakan program. Coba berurutan:\n"
-                    "1. Verifikasi usia akun Google (Info pribadi → tanggal lahir), lalu buat API key "
+                    "1. Verifikasi usia akun Google (Info pribadi, bagian tanggal lahir), lalu buat API key "
                     "baru di aistudio.google.com/apikey\n"
                     "2. Buka halaman Rate Limit di AI Studio. Jika project bertanda \"Free tier "
                     "unavailable\", akunnya perlu ditinjau Google\n"
@@ -392,10 +434,10 @@ def friendly_error(e: Exception) -> str:
                 "Periksa API key dan izin project di AI Studio.\n"
                 f"Detail: {(m.group(1) if m else s)[:200]}")
     if "404" in s and "NOT_FOUND" in s:
-        return "Model tidak ditemukan atau sudah tidak tersedia.\nGanti nama model di Pengaturan (⚙)."
+        return "Model tidak ditemukan atau sudah tidak tersedia.\nGanti nama model di Pengaturan (tombol roda gigi)."
     if "limit: 0" in low:
         return ("Kuota gratis untuk model ini 0 pada API key-mu (kemungkinan model ini tidak "
-                "termasuk free tier).\nCoba ganti model di Pengaturan (⚙).")
+                "termasuk free tier).\nCoba ganti model di Pengaturan (tombol roda gigi).")
     if "429" in s or "RESOURCE_EXHAUSTED" in s:
         return "Kuota API habis atau terlalu banyak permintaan.\nTunggu sebentar lalu coba lagi."
     if "503" in s or "UNAVAILABLE" in s or "overloaded" in low:
@@ -403,6 +445,34 @@ def friendly_error(e: Exception) -> str:
     if any(k in low for k in ("connect", "timeout", "resolve", "network", "getaddrinfo")):
         return "Tidak bisa terhubung ke server Gemini. Periksa koneksi internet."
     return f"Terjadi kesalahan:\n{s[:400]}"
+
+
+API_KEY_NOTE = (
+    "Tidak. Langganan Google AI (Plus/Pro/Ultra) hanya berlaku di aplikasi Gemini dan situs AI Studio, "
+    "sedangkan pemakaian API ditagih terpisah. Jadi langganan itu tidak diperlukan dan juga tidak membuka "
+    "akses API. Akun yang memenuhi syarat biasanya mendapat free tier (gratis, kuota terbatas). Jika muncul "
+    "pesan \"free tier is not available\", akunmu belum mendapat free tier: coba akun Google lain, atau isi "
+    "kredit lewat bagian Billing di AI Studio (berbayar sesuai pemakaian). Syarat dan harga ditentukan Google dan "
+    "bisa berubah. Jaga kerahasiaan API key-mu.")
+
+
+def start_connection_test(key: str, model: str) -> None:
+    """Uji API key di thread terpisah; hasilnya dikirim sebagai kejadian ("test_result", ok, pesan)."""
+    def run():
+        known = False
+        try:
+            c = gemini.Client(api_key=key)
+            next(iter(c.models.list()), None)          # apakah key dikenali Google?
+            known = True
+            c.models.generate_content(model=model, contents="Balas hanya dengan satu kata: OK")
+            post(("test_result", True, "Terhubung ✓"))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Tes koneksi gagal")
+            msg = friendly_error(e)
+            if known:
+                msg = "API key dikenali Google ✓, tetapi pemanggilan model ditolak.\n" + msg
+            post(("test_result", False, msg))
+    threading.Thread(target=run, daemon=True).start()
 
 
 # ============================== HOTKEY ==============================
@@ -595,12 +665,8 @@ class ConverterPanel(tk.Frame):
         self.btns = {}
         for name, text, cmd in (("copy", "Salin", self.copy), ("save", "Simpan .md…", self.save),
                                 ("open", "Buka folder", self.open_out), ("clear", "Bersihkan", self.clear)):
-            b = tk.Label(act, text=text, bg=BAR, fg=FG, cursor="hand2", font=(FONT, 9, "bold"),
-                         padx=px(10), pady=px(4))
-            b.bind("<Button-1>", lambda e, c=cmd: c())
-            b.bind("<Enter>", lambda e, w=b: w.config(bg="#45475a"))
-            b.bind("<Leave>", lambda e, w=b: w.config(bg=BAR))
-            self.btns[name] = b
+            self.btns[name] = ui.Pill(act, text, cmd, kind="ghost" if name == "clear" else "secondary",
+                                      size=9, pady=5)
         self.act = act
 
         self.text = ScrolledText(self, wrap="word", bg=FIELD, fg=FG, relief="flat",
@@ -662,7 +728,7 @@ class ConverterPanel(tk.Frame):
         for key, text, var in (("ai", "Pakai AI (PDF scan / hasil lebih rapi)", self.v_ai),
                                ("autosave", "Simpan otomatis di samping file asli", self.v_save)):
             if key in t.opts:
-                tk.Checkbutton(self.opts, text=text, variable=var, bg=BG, fg=FG, selectcolor=FIELD,
+                tk.Checkbutton(self.opts, highlightthickness=0, bd=0, text=text, variable=var, bg=BG, fg=FG, selectcolor=FIELD,
                                activebackground=BG, activeforeground=FG, font=(FONT, 9),
                                anchor="w").pack(anchor="w")
 
@@ -701,8 +767,8 @@ class ConverterPanel(tk.Frame):
         c.create_text(w // 2, h // 2 + px(32), fill=MUTED, font=(FONT, 8),
                       text=f"Untuk: {self.current_tool().accepts_label}")
 
-    def set_status(self, msg: str, color: str = MUTED):
-        self.status.config(text=msg, fg=color)
+    def set_status(self, msg: str, color: str = None):
+        self.status.config(text=msg, fg=color or MUTED)
 
     def _set_text(self, content: str):
         self.text.configure(state="normal")
@@ -874,13 +940,20 @@ class RewritePanel(tk.Frame):
         self.result = ""
         c = app.cfg
 
-        opts = tk.Frame(self, bg=BG)
-        opts.pack(fill="x", padx=px(10), pady=(px(8), 0))
-        self.v_mode = tk.StringVar(value=rw.MODES.get(c["rewrite_mode"], rw.MODES["parafrase"])[0])
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=px(10), pady=(px(8), 0))
+        tk.Label(top, text="Mode", bg=BG, fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(0, px(2)))
+        mode_key = c["rewrite_mode"] if c["rewrite_mode"] in rw.MODES else "parafrase"
+        self.v_mode = tk.StringVar(value=rw.MODES[mode_key][0])
         self.v_style = tk.StringVar(value=rw.STYLES.get(c["rewrite_style"], rw.STYLES["standar"])[0])
         self.v_lang = tk.StringVar(value=rw.LANGS.get(c["rewrite_lang"], rw.LANGS["auto"])[0])
-        for col, (label, var, table) in enumerate((("Mode", self.v_mode, rw.MODES),
-                                                   ("Gaya", self.v_style, rw.STYLES),
+        self.mode_seg = ui.Segmented(top, [(k, v[0]) for k, v in rw.MODES.items()], mode_key,
+                                     command=self._on_mode)
+        self.mode_seg.pack(fill="x")
+
+        opts = tk.Frame(self, bg=BG)
+        opts.pack(fill="x", padx=px(10), pady=(px(6), 0))
+        for col, (label, var, table) in enumerate((("Gaya", self.v_style, rw.STYLES),
                                                    ("Bahasa hasil", self.v_lang, rw.LANGS))):
             fr = tk.Frame(opts, bg=BG)
             fr.grid(row=0, column=col, sticky="ew", padx=(0 if col == 0 else px(6), 0))
@@ -911,10 +984,8 @@ class RewritePanel(tk.Frame):
 
         row = tk.Frame(self, bg=BG)
         row.pack(fill="x", padx=px(10), pady=px(6))
-        self.btn_run = tk.Label(row, text="Tulis ulang  ▶", bg=ACCENT, fg=BG, cursor="hand2",
-                                font=(FONT, 10, "bold"), padx=px(14), pady=px(5))
+        self.btn_run = ui.Pill(row, "Tulis ulang  ▶", self.run, kind="primary", size=10, pady=7)
         self.btn_run.pack(side="left")
-        self.btn_run.bind("<Button-1>", lambda e: self.run())
         self.status = tk.Label(row, bg=BG, fg=MUTED, font=(FONT, 9), anchor="w", justify="left",
                                wraplength=px(250))
         self.status.pack(side="left", padx=px(10), fill="x", expand=True)
@@ -932,12 +1003,11 @@ class RewritePanel(tk.Frame):
 
     # ---------- bantu ----------
     def _small(self, parent, text, cmd):
-        b = tk.Label(parent, text=text, bg=BAR, fg=FG, cursor="hand2", font=(FONT, 8, "bold"),
-                     padx=px(8), pady=px(2))
-        b.pack(side="right", padx=(px(6), 0))
-        b.bind("<Button-1>", lambda e: cmd())
-        b.bind("<Enter>", lambda e: b.config(bg="#45475a"))
-        b.bind("<Leave>", lambda e: b.config(bg=BAR))
+        ui.Pill(parent, text, cmd, kind="secondary", size=8, pady=3, padx=9).pack(side="right", padx=(px(6), 0))
+
+    def _on_mode(self, key: str):
+        self.v_mode.set(rw.MODES[key][0])
+        self._on_opts()
 
     def _focus_input(self, _e=None):
         self.winfo_toplevel().focus_force()
@@ -945,6 +1015,7 @@ class RewritePanel(tk.Frame):
 
     def _on_opts(self, save: bool = True):
         mode = rw.label_to_key(rw.MODES, self.v_mode.get(), "parafrase")
+        self.mode_seg.set(mode)
         self.hint.config(text=rw.MODES[mode][1])
         if save:
             c = self.app.cfg
@@ -953,11 +1024,11 @@ class RewritePanel(tk.Frame):
             c["rewrite_lang"] = rw.label_to_key(rw.LANGS, self.v_lang.get(), "auto")
             c.save()
 
-    def set_status(self, msg: str, color: str = MUTED):
-        self.status.config(text=msg, fg=color)
+    def set_status(self, msg: str, color: str = None):
+        self.status.config(text=msg, fg=color or MUTED)
 
-    def _set_out(self, content: str, color: str = FG):
-        self.out.configure(state="normal", fg=color)
+    def _set_out(self, content: str, color: str = None):
+        self.out.configure(state="normal", fg=color or FG)
         self.out.delete("1.0", "end")
         self.out.insert("1.0", content)
         self.out.configure(state="disabled")
@@ -1006,7 +1077,7 @@ class RewritePanel(tk.Frame):
     def begin(self):
         self.result = ""
         self._set_out("")
-        self.btn_run.config(bg="#6c7086")
+        self.btn_run.config(state="disabled")
         self.set_status("Memproses…", AMBER)
 
     def set_progress(self, i: int, n: int):
@@ -1014,7 +1085,7 @@ class RewritePanel(tk.Frame):
             self.set_status(f"Memproses bagian {i} dari {n}…", AMBER)
 
     def show_result(self, text: str, ok: bool, took: float, win: int = 0, wout: int = 0):
-        self.btn_run.config(bg=ACCENT)
+        self.btn_run.config(state="normal")
         if ok:
             self.result = text
             self._set_out(text)
@@ -1083,12 +1154,7 @@ def _dialog(app: "App", title: str, w_px: int, h_px: int):
 
 
 def _btn(parent, text, cmd, primary=False):
-    b = tk.Button(parent, text=text, command=cmd, relief="flat", cursor="hand2",
-                  bg=ACCENT if primary else BAR, fg=BG if primary else FG,
-                  activebackground="#b4befe" if primary else "#45475a",
-                  activeforeground=BG if primary else FG, padx=px(16),
-                  font=(FONT, 10, "bold" if primary else "normal"))
-    return b
+    return ui.Pill(parent, text, cmd, kind="primary" if primary else "secondary", size=10, pady=8, padx=18)
 
 
 class ChangelogDialog:
@@ -1208,9 +1274,205 @@ class UpdateDialog:
         self.win.destroy()
 
 
+class OnboardingDialog:
+    """Panduan untuk pengguna baru: kenalan, memasang API key Google AI Studio, cara pakai, selesai."""
+    N = 4
+
+    def __init__(self, app: "App"):
+        self.app, self.page = app, 0
+        self.win = w = _dialog(app, "Panduan Floating AI", 640, 560)
+        w.protocol("WM_DELETE_WINDOW", self.finish)
+        self.v_key = tk.StringVar(value=app.cfg["api_key"] or "")
+        self.v_show = tk.BooleanVar(value=False)
+        self.test_lbl = None
+
+        foot = tk.Frame(w, bg=BG)
+        foot.pack(side="bottom", fill="x", padx=px(24), pady=px(16))
+        self.btn_next = _btn(foot, "Lanjut", self.next, primary=True)
+        self.btn_next.pack(side="right")
+        self.btn_back = _btn(foot, "Kembali", self.back)
+        self.btn_back.pack(side="right", padx=px(8))
+        self.btn_skip = ui.Pill(foot, "Lewati", self.finish, kind="ghost", size=10, pady=8, padx=14)
+        self.btn_skip.pack(side="left")
+        self.dots = tk.Canvas(foot, height=px(12), width=px(self.N * 20), bg=BG, highlightthickness=0)
+        self.dots.pack(side="left", expand=True)
+        self.body = tk.Frame(w, bg=BG)
+        self.body.pack(fill="both", expand=True, padx=px(28), pady=(px(20), px(4)))
+        self.show(0)
+
+    # ---------- bantu ----------
+    def _h(self, text):
+        tk.Label(self.body, text=text, bg=BG, fg=FG, font=(FONT, 16, "bold"), anchor="w").pack(
+            fill="x", pady=(0, px(8)))
+
+    def _p(self, text, color=None, size=10, pady=(0, px(8))):
+        tk.Label(self.body, text=text, bg=BG, fg=color or FG, font=(FONT, size), anchor="w", justify="left",
+                 wraplength=px(580)).pack(fill="x", pady=pady)
+
+    def _card(self, icon_kind, title, desc):
+        f = tk.Frame(self.body, bg=BAR)
+        f.pack(fill="x", pady=px(4))
+        img = icon_photo(icon_kind, ACCENT, px(30))
+        lb = tk.Label(f, image=img, bg=BAR)
+        lb.image = img
+        lb.pack(side="left", padx=px(14), pady=px(10))
+        tf = tk.Frame(f, bg=BAR)
+        tf.pack(side="left", fill="x", expand=True, pady=px(8), padx=(0, px(10)))
+        tk.Label(tf, text=title, bg=BAR, fg=FG, font=(FONT, 10, "bold"), anchor="w").pack(fill="x")
+        tk.Label(tf, text=desc, bg=BAR, fg=MUTED, font=(FONT, 9), anchor="w", justify="left",
+                 wraplength=px(470)).pack(fill="x")
+
+    # ---------- halaman ----------
+    def _page_welcome(self):
+        self._h("Selamat datang di Floating AI")
+        self._p("Asisten AI yang melayang di layarmu. Tekan hotkey, dan hasilnya muncul di jendela kecil "
+                "tanpa berpindah aplikasi.", MUTED)
+        self._card("scan", "Tanya AI", "Scan seluruh layar atau area tertentu, lalu dapatkan jawaban, "
+                                       "penjelasan, atau terjemahan.")
+        self._card("convert", "Konversi file", "Seret PDF, Word, PowerPoint, Excel, atau gambar. Ubah ke "
+                                               "Markdown, PDF, gambar, dan lainnya.")
+        self._card("rewrite", "Tulis ulang", "Parafrase atau humanize tulisanmu dengan gaya yang kamu pilih.")
+        self._p("Program berjalan di system tray (ikon dekat jam). Klik ikonnya untuk menampilkan atau "
+                "menyembunyikan jendela.", MUTED, 9, pady=(px(12), 0))
+
+    def _page_key(self):
+        self._h("Siapkan API key Gemini")
+        self._p("Program ini memakai Gemini API milik akun Google-mu sendiri. Ikuti langkah berikut "
+                "(sekitar 3 menit):", MUTED, pady=(0, px(4)))
+        for t in ("1.  Klik tombol di bawah untuk membuka Google AI Studio, lalu masuk dengan akun Google.",
+                  "2.  Pilih \"Create API key\" (Buat kunci API), pilih atau buat project, lalu salin kuncinya.",
+                  "3.  Tempel kuncinya di kolom di bawah, lalu klik \"Tes koneksi\"."):
+            self._p(t, pady=(0, px(2)))
+        ui.Pill(self.body, "Buka Google AI Studio",
+                lambda: webbrowser.open("https://aistudio.google.com/apikey"),
+                kind="primary", size=10, pady=8, padx=18).pack(anchor="w", pady=(px(8), px(8)))
+        row = tk.Frame(self.body, bg=BG)
+        row.pack(fill="x")
+        self.e_key = tk.Entry(row, textvariable=self.v_key, show="•", bg=FIELD, fg=FG, insertbackground=FG,
+                              relief="flat", font=(FONT, 10), highlightthickness=1,
+                              highlightbackground=BORDER, highlightcolor=ACCENT)
+        self.e_key.pack(side="left", fill="x", expand=True, ipady=px(6))
+        ui.Pill(row, "Tes koneksi", self._test, kind="secondary", size=9, pady=7).pack(side="left", padx=(px(6), 0))
+        row2 = tk.Frame(self.body, bg=BG)
+        row2.pack(fill="x", pady=(px(4), 0))
+        tk.Checkbutton(row2, highlightthickness=0, bd=0, text="Tampilkan API key", variable=self.v_show, bg=BG, fg=FG, selectcolor=FIELD,
+                       activebackground=BG, activeforeground=FG, font=(FONT, 9),
+                       command=lambda: self.e_key.config(show="" if self.v_show.get() else "•")).pack(side="left")
+        self.test_lbl = tk.Label(row2, text="", bg=BG, fg=MUTED, font=(FONT, 9), anchor="w", justify="left",
+                                 wraplength=px(300))
+        self.test_lbl.pack(side="left", padx=px(10))
+        box = tk.Frame(self.body, bg=BAR)
+        box.pack(fill="x", pady=(px(10), 0))
+        tk.Frame(box, bg=ACCENT, width=px(4)).pack(side="left", fill="y")
+        tf = tk.Frame(box, bg=BAR)
+        tf.pack(side="left", fill="x", expand=True, padx=px(12), pady=px(8))
+        tk.Label(tf, text="Perlu langganan Gemini Plus / Pro?", bg=BAR, fg=FG, font=(FONT, 9, "bold"),
+                 anchor="w").pack(fill="x")
+        tk.Label(tf, text=API_KEY_NOTE, bg=BAR, fg=MUTED, font=(FONT, 9), anchor="w", justify="left",
+                 wraplength=px(530)).pack(fill="x", pady=(px(2), 0))
+
+    def _page_howto(self):
+        c = self.app.cfg
+        self._h("Cara memakainya")
+        self._card("scan", "Tab Tanya AI", "Pilih Mode jawaban (Direct, Jelaskan, atau Terjemah), lalu klik "
+                                           "Scan layar atau Scan area. Tanya lanjutan lewat kolom di bawah jawaban.")
+        self._card("convert", "Tab Konversi", "Seret file ke kotak, pilih tujuan di \"Ubah ke\". Hasil tersimpan "
+                                              "di samping file aslinya.")
+        self._card("rewrite", "Tab Tulis ulang", "Tempel teks, pilih Parafrase atau Humanize, lalu klik "
+                                                 "Tulis ulang.")
+        tk.Label(self.body, text="Hotkey (bisa diubah di Pengaturan)", bg=BG, fg=MUTED, font=(FONT, 8),
+                 anchor="w").pack(fill="x", pady=(px(10), px(2)))
+        grid = tk.Frame(self.body, bg=BG)
+        grid.pack(fill="x")
+        rows = (("Scan layar", "hotkey_ask"), ("Scan area", "hotkey_area"), ("Buka konversi", "hotkey_convert"),
+                ("Buka tulis ulang", "hotkey_rewrite"), ("Tampil / sembunyi", "hotkey_toggle"),
+                ("Ganti mode", "hotkey_mode"), ("Keluar", "hotkey_quit"))
+        for i, (label, key) in enumerate(rows):
+            r, col = i % 4, i // 4
+            tk.Label(grid, text=label, bg=BG, fg=FG, font=(FONT, 9), anchor="w", width=17).grid(
+                row=r, column=col * 2, sticky="w", pady=1)
+            tk.Label(grid, text=pretty_hotkey(c[key]), bg=BG, fg=ACCENT, font=(FONT, 9, "bold"),
+                     anchor="w", width=13).grid(row=r, column=col * 2 + 1, sticky="w", pady=1)
+
+    def _page_done(self):
+        self._h("Siap digunakan!")
+        has_key = bool(self.app.cfg.api_key())
+        if not has_key:
+            self._p("API key belum diisi. Buka Pengaturan (tombol roda gigi di pojok kanan atas jendela) untuk mengisinya sebelum mulai.",
+                    AMBER, pady=(0, px(10)))
+        for t in ("Ganti tema warna di Pengaturan (tombol roda gigi di pojok kanan atas jendela).",
+                  "Panduan ini bisa dibuka lagi lewat tombol ? di jendela atau menu ikon tray.",
+                  "Program memeriksa pembaruan otomatis; kamu bisa mematikannya di Pengaturan.",
+                  "Jangan bagikan API key-mu ke siapa pun."):
+            self._p("•  " + t, pady=(0, px(4)))
+
+    # ---------- navigasi ----------
+    def show(self, n: int):
+        self.page = n
+        for ch in self.body.winfo_children():
+            ch.destroy()
+        self.test_lbl = None
+        (self._page_welcome, self._page_key, self._page_howto, self._page_done)[n]()
+        last = n == self.N - 1
+        self.btn_next.config(text="Mulai" if last else "Lanjut")
+        self.btn_back.config(state="disabled" if n == 0 else "normal")
+        self.btn_skip.pack_forget()
+        if not last:
+            self.btn_skip.pack(side="left", before=self.dots)
+        self.dots.delete("all")
+        for i in range(self.N):
+            x = px(10) + i * px(20)
+            self.dots.create_oval(x - px(4), px(2), x + px(4), px(10),
+                                  fill=ACCENT if i == n else BORDER, outline="")
+
+    def next(self):
+        if self.page == 1:
+            self._save_key()
+        if self.page == self.N - 1:
+            self.finish()
+        else:
+            self.show(self.page + 1)
+
+    def back(self):
+        if self.page > 0:
+            self.show(self.page - 1)
+
+    def _save_key(self):
+        key = self.v_key.get().strip()
+        if key:
+            self.app.cfg["api_key"] = key
+            self.app.cfg.save()
+
+    def _test(self):
+        key = self.v_key.get().strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+        if not key:
+            self.set_test(False, "Tempel API key dulu.")
+            return
+        self.set_test(None, "Menguji…")
+        start_connection_test(key, self.app.cfg["model"])
+
+    def set_test(self, ok, msg: str):
+        if self.test_lbl is None or not self.test_lbl.winfo_exists():
+            return
+        self.test_lbl.config(text=msg, fg=AMBER if ok is None else (GREEN if ok else RED))
+        if ok:
+            self._save_key()
+
+    def finish(self):
+        self._save_key()
+        self.app.cfg["onboarded"] = True
+        self.app.cfg.save()
+        self.app.onboarding = None
+        self.win.destroy()
+        self.app.overlay.show()
+        self.app.overlay.show_view("ai")
+
+
 # ============================== OVERLAY ==============================
 class Overlay:
-    MIN_W, MIN_H = 340, 190
+    MIN_W, MIN_H = 380, 420
+    DEF_W, DEF_H = 460, 560
+    NAV = (("ai", "Tanya AI", "scan"), ("convert", "Konversi", "convert"), ("rewrite", "Tulis ulang", "rewrite"))
 
     def __init__(self, app: "App"):
         self.app = app
@@ -1219,7 +1481,7 @@ class Overlay:
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-alpha", float(app.cfg["alpha"]))
-        self.win.configure(bg=ACCENT)  # warna garis tepi 1px
+        self.win.configure(bg=BORDER)  # garis tepi 1px
         self._drag = (0, 0)
         self._fade_job = self._dots_job = self._hide_job = self._copy_job = None
         self._processing = False
@@ -1231,68 +1493,43 @@ class Overlay:
         self.set_text(self.ready_text())
         self.set_status("Siap", MUTED)
         self.update_mode()
+        self.update_hints()
 
     # ---------- bangun UI ----------
-    def _btn(self, parent, text, cmd):
-        lb = tk.Label(parent, text=text, bg=BAR, fg=MUTED, cursor="hand2",
-                      font=(FONT, 9, "bold"), padx=px(7))
-        lb.pack(side="right", pady=px(3))
-        lb.bind("<Button-1>", lambda e: cmd())
-        lb.bind("<Enter>", lambda e: lb.config(fg=FG, bg="#45475a"))
-        lb.bind("<Leave>", lambda e: lb.config(fg=MUTED, bg=BAR))
-        return lb
-
     def _build(self):
         inner = tk.Frame(self.win, bg=BG)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
 
-        bar = tk.Frame(inner, bg=BAR)
-        bar.pack(fill="x")
+        # --- header: nama program + tombol bantuan / pengaturan / tutup ---
+        header = tk.Frame(inner, bg=BAR)
+        header.pack(fill="x")
         d = px(10)
-        self.dot = tk.Canvas(bar, width=d, height=d, bg=BAR, highlightthickness=0)
-        self.dot.pack(side="left", padx=(px(10), px(6)))
+        self.dot = tk.Canvas(header, width=d, height=d, bg=BAR, highlightthickness=0)
+        self.dot.pack(side="left", padx=(px(12), px(8)))
         self.dot_item = self.dot.create_oval(1, 1, d - 1, d - 1, fill=GREEN, outline="")
-        title = tk.Label(bar, text="AI Assistant", bg=BAR, fg=FG, font=(FONT, 10, "bold"))
-        title.pack(side="left", pady=px(5))
-        self.mode_lbl = tk.Label(bar, bg="#45475a", fg=ACCENT, cursor="hand2",
-                                 font=(FONT, 8, "bold"), padx=px(7), pady=px(1))
-        self.mode_lbl.pack(side="left", padx=px(8))
-        self.mode_lbl.bind("<Button-1>", lambda e: self.app.cycle_mode())
-
-        self._btn(bar, "✕", self.hide)
-        self._btn(bar, "⚙", self.app.open_settings)
-        self.copy_btn = self._btn(bar, "Salin", self.copy_answer)
-        self._btn(bar, "A+", lambda: self.change_font(+1))
-        self._btn(bar, "A−", lambda: self.change_font(-1))
-
-        for w in (bar, title, self.dot):
+        title = tk.Label(header, text="Floating AI", bg=BAR, fg=FG, font=(FONT, 11, "bold"))
+        title.pack(side="left", pady=px(8))
+        for text, ic, cmd in (("", "close", self.hide), ("", "gear", self.app.open_settings),
+                              ("?", None, self.app.show_onboarding)):
+            ui.Pill(header, text, cmd, kind="ghost", icon_kind=ic, size=11 if text else 10, padx=10, pady=5,
+                    radius=8).pack(side="right", padx=(0, px(4)), pady=px(4))
+        for w in (header, title, self.dot):
             w.bind("<Button-1>", self._start_drag)
             w.bind("<B1-Motion>", self._on_drag)
             w.bind("<ButtonRelease-1>", lambda e: self.persist())
 
-        self._icons = make_tool_icons(px(26))
-        self.tools = tk.Frame(inner, bg=BG)
-        self.tools.pack(fill="x", padx=px(6), pady=(px(4), px(2)))
-        self.tool_btns = {}
-        for key, caption, cmd in (
-                ("scan", "Scan layar", lambda: self.app.start_ask()),
-                ("area", "Scan area", lambda: self.app.start_ask(area=True)),
-                ("convert", "Konversi", lambda: self.toggle_convert()),
-                ("rewrite", "Tulis ulang", lambda: self.toggle_rewrite())):
-            lb = tk.Label(self.tools, image=self._icons[key][0], text=caption, compound="top",
-                          bg=BG, fg=MUTED, font=(FONT, 8), cursor="hand2",
-                          padx=px(12), pady=px(3))
-            lb.pack(side="left", padx=px(2))
-            lb.bind("<Button-1>", lambda e, c=cmd: c())
-            lb.bind("<Enter>", lambda e, k=key: self._style_tool(k, hover=True))
-            lb.bind("<Leave>", lambda e, k=key: self._style_tool(k))
-            self.tool_btns[key] = lb
-        tk.Frame(inner, bg=BAR, height=1).pack(fill="x")
+        # --- navigasi: tiga tab yang jelas terlihat sebagai tombol ---
+        navw = tk.Frame(inner, bg=BG)
+        navw.pack(fill="x", padx=px(10), pady=(px(10), px(4)))
+        self.nav = ui.Segmented(navw, [(k, label) for k, label, _ in self.NAV], "ai", command=self.show_view,
+                                icons={k: ic for k, _, ic in self.NAV}, size=10, pady=6)
+        self.nav.pack(fill="x")
 
+        # --- footer: status + pegangan ubah ukuran ---
         foot = tk.Frame(inner, bg=BG)
         foot.pack(side="bottom", fill="x")
         self.status = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
-        self.status.pack(side="left", padx=px(10), pady=px(3))
+        self.status.pack(side="left", padx=px(12), pady=px(4))
         grip = tk.Label(foot, text="◢", bg=BG, fg=MUTED,
                         cursor="size_nw_se" if sys.platform == "win32" else "bottom_right_corner")
         grip.pack(side="right", padx=px(2))
@@ -1302,43 +1539,79 @@ class Overlay:
         self.body = tk.Frame(inner, bg=BG)
         self.body.pack(fill="both", expand=True)
         self.ai_view = tk.Frame(self.body, bg=BG)
-        self.conv = ConverterPanel(self.body, self.app, self._icons["drop"])
+        self.conv = ConverterPanel(self.body, self.app, icon_photo("drop", MUTED, int(px(26) * 1.4)))
         self.rw = RewritePanel(self.body, self.app)
+        self._build_ai(self.ai_view)
 
-        inp = tk.Frame(self.ai_view, bg=BG)
-        inp.pack(side="bottom", fill="x", padx=px(8), pady=(0, px(4)))
+        self.show_view("ai")
+        self.win.bind("<Enter>", lambda e: self._cancel_autohide())
+        self.win.bind("<Leave>", self._on_leave)
+
+    def _build_ai(self, v):
+        pad = px(10)
+        # tombol aksi utama
+        act = tk.Frame(v, bg=BG)
+        act.pack(fill="x", padx=pad, pady=(px(4), 0))
+        act.columnconfigure(0, weight=1, uniform="a")
+        act.columnconfigure(1, weight=1, uniform="a")
+        self.btn_scan = ui.Pill(act, "Scan layar", lambda: self.app.start_ask(), kind="primary",
+                                icon_kind="scan", size=11, pady=11)
+        self.btn_scan.grid(row=0, column=0, sticky="ew", padx=(0, px(4)))
+        self.btn_area = ui.Pill(act, "Scan area", lambda: self.app.start_ask(area=True), kind="secondary",
+                                icon_kind="area", size=11, pady=11)
+        self.btn_area.grid(row=0, column=1, sticky="ew", padx=(px(4), 0))
+        self.hint_scan = tk.Label(act, bg=BG, fg=MUTED, font=(FONT, 8))
+        self.hint_scan.grid(row=1, column=0, pady=(px(2), 0))
+        self.hint_area = tk.Label(act, bg=BG, fg=MUTED, font=(FONT, 8))
+        self.hint_area.grid(row=1, column=1, pady=(px(2), 0))
+
+        # pilihan mode: tombol segmen (bukan teks)
+        mrow = tk.Frame(v, bg=BG)
+        mrow.pack(fill="x", padx=pad, pady=(px(10), 0))
+        tk.Label(mrow, text="Mode jawaban", bg=BG, fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(0, px(2)))
+        self.mode_seg = ui.Segmented(mrow, [(k, MODES[k][0]) for k in MODES], self.app.cfg["mode"],
+                                     command=lambda k: self.app.set_mode(k), size=10, pady=6)
+        self.mode_seg.pack(fill="x")
+        self.mode_hint = tk.Label(mrow, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
+        self.mode_hint.pack(fill="x", pady=(px(3), 0))
+
+        # judul area jawaban + alat kecil
+        arow = tk.Frame(v, bg=BG)
+        arow.pack(fill="x", padx=pad, pady=(px(8), px(3)))
+        tk.Label(arow, text="Jawaban", bg=BG, fg=FG, font=(FONT, 9, "bold")).pack(side="left")
+        self.copy_btn = ui.Pill(arow, "Salin", self.copy_answer, kind="secondary", size=8, pady=3, padx=10)
+        self.copy_btn.pack(side="right")
+        ui.Pill(arow, "A+", lambda: self.change_font(+1), kind="ghost", size=8, pady=3, padx=8).pack(
+            side="right", padx=(0, px(4)))
+        ui.Pill(arow, "A−", lambda: self.change_font(-1), kind="ghost", size=8, pady=3, padx=8).pack(
+            side="right", padx=(0, px(2)))
+
+        # kolom pertanyaan lanjutan
+        inp = tk.Frame(v, bg=BG)
+        inp.pack(side="bottom", fill="x", padx=pad, pady=(px(6), px(8)))
         self._ph_text = "Tanya lanjutan…  (Enter untuk kirim)"
         self._ph_on = False
-        self.entry = tk.Entry(inp, bg=FIELD, fg=FG, insertbackground=FG, relief="flat",
-                              font=(FONT, 10), highlightthickness=1,
-                              highlightbackground=BAR, highlightcolor=ACCENT)
-        self.entry.pack(side="left", fill="x", expand=True, ipady=px(4))
-        send = tk.Label(inp, text="Kirim", bg=BAR, fg=ACCENT, cursor="hand2",
-                        font=(FONT, 9, "bold"), padx=px(10), pady=px(5))
-        send.pack(side="left", padx=(px(6), 0))
-        send.bind("<Button-1>", lambda e: self._send())
+        self.entry = tk.Entry(inp, bg=FIELD, fg=FG, insertbackground=FG, relief="flat", font=(FONT, 10),
+                              highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT)
+        self.entry.pack(side="left", fill="x", expand=True, ipady=px(6))
+        ui.Pill(inp, "Kirim", self._send, kind="primary", size=9, pady=7).pack(side="left", padx=(px(6), 0))
         self.entry.bind("<Return>", lambda e: self._send())
         self.entry.bind("<Button-1>", self._entry_click)
         self.entry.bind("<FocusIn>", self._clear_ph)
         self.entry.bind("<FocusOut>", self._entry_focus_out)
         self._show_ph()
 
-        self.text = ScrolledText(self.ai_view, wrap="word", bg=BG, fg=FG, insertbackground=FG,
-                                 relief="flat", borderwidth=0, highlightthickness=0,
-                                 padx=px(12), pady=px(10),
-                                 font=(FONT, int(self.app.cfg["font_size"])))
-        self.text.pack(fill="both", expand=True)
+        self.text = ScrolledText(v, wrap="word", bg=FIELD, fg=FG, insertbackground=FG, relief="flat",
+                                 borderwidth=0, highlightthickness=1, highlightbackground=BORDER,
+                                 padx=px(12), pady=px(10), font=(FONT, int(self.app.cfg["font_size"])))
+        self.text.pack(fill="both", expand=True, padx=pad)
         self._apply_text_font()
-        self.show_view("ai")
-
-        self.win.bind("<Enter>", lambda e: self._cancel_autohide())
-        self.win.bind("<Leave>", self._on_leave)
 
     def _place(self):
         c = self.app.cfg
         sw, sh = self.win.winfo_screenwidth(), self.win.winfo_screenheight()
-        w = max(px(self.MIN_W), int(c["win_w"] or px(440)))
-        h = max(px(self.MIN_H), int(c["win_h"] or px(340)))
+        w = max(px(self.MIN_W), int(c["win_w"] or px(self.DEF_W)))
+        h = max(px(self.MIN_H), int(c["win_h"] or px(self.DEF_H)))
         x, y = c["win_x"], c["win_y"]
         if x is None or y is None:
             x, y = sw - w - px(24), px(60)
@@ -1369,27 +1642,37 @@ class Overlay:
     # ---------- teks & status ----------
     def ready_text(self) -> str:
         c = self.app.cfg
-        return (f"Siap.\nTekan {pretty_hotkey(c['hotkey_ask'])} untuk menganalisis layar penuh, "
-                f"atau {pretty_hotkey(c['hotkey_area'])} untuk memilih area.")
+        return (f"Siap menjawab.\n\nKlik Scan layar (atau tekan {pretty_hotkey(c['hotkey_ask'])}) untuk "
+                f"membaca seluruh layar, atau Scan area ({pretty_hotkey(c['hotkey_area'])}) untuk memilih "
+                "bagian tertentu. Hasilnya muncul di sini; kamu bisa bertanya lanjutan lewat kolom di bawah.")
 
-    def set_text(self, content: str, color: str = FG):
-        self.text.configure(state="normal", fg=color)
+    def set_text(self, content: str, color: str = None):
+        self.text.configure(state="normal", fg=color or FG)
         self.text.delete("1.0", "end")
         self.text.insert("1.0", content)
         self.text.configure(state="disabled")
 
-    def set_status(self, msg: str, color: str = MUTED):
+    def set_status(self, msg: str, color: str = None):
+        color = color or MUTED
         self.status.config(text=msg)
         self.dot.itemconfig(self.dot_item, fill={MUTED: GREEN}.get(color, color))
 
     def update_mode(self):
-        self.mode_lbl.config(text=MODES[self.app.cfg["mode"]][0] + " ▾")
+        mode = self.app.cfg["mode"]
+        self.mode_seg.set(mode)
+        self.mode_hint.config(text=MODE_HINTS.get(mode, ""))
+
+    def update_hints(self):
+        c = self.app.cfg
+        self.hint_scan.config(text=pretty_hotkey(c["hotkey_ask"]))
+        self.hint_area.config(text=pretty_hotkey(c["hotkey_area"]))
 
     def apply_config(self):
         self._apply_text_font()
         if self.is_visible():
             self.win.attributes("-alpha", float(self.app.cfg["alpha"]))
         self.update_mode()
+        self.update_hints()
         if not self.answer_ready and not self._processing:
             self.set_text(self.ready_text())
 
@@ -1399,33 +1682,18 @@ class Overlay:
         self._apply_text_font()
         c.save()
 
-    # ---------- tampilan: AI / converter ----------
-    def _style_tool(self, key: str, hover: bool = False):
-        active = key == self.view
-        norm, hov = self._icons[key]
-        self.tool_btns[key].config(
-            image=hov if hover else norm,
-            fg=FG if hover else (ACCENT if active else MUTED),
-            bg="#2a2b3d" if hover else (BAR if active else BG))
-
+    # ---------- tampilan: AI / converter / tulis ulang ----------
     def show_view(self, name: str):
         self.view = name
+        self.nav.set(name)
         for v in (self.ai_view, self.conv, self.rw):
             v.pack_forget()
-        if name == "convert":
-            self.conv.pack(fill="both", expand=True)
+        target = {"ai": (self.ai_view, 520), "convert": (self.conv, 560), "rewrite": (self.rw, 620)}[name]
+        target[0].pack(fill="both", expand=True)
+        if name != "ai":
             self._cancel_autohide()
-            if self.is_visible():
-                self._ensure_height(px(540))
-        elif name == "rewrite":
-            self.rw.pack(fill="both", expand=True)
-            self._cancel_autohide()
-            if self.is_visible():
-                self._ensure_height(px(600))
-        else:
-            self.ai_view.pack(fill="both", expand=True)
-        for k in self.tool_btns:
-            self._style_tool(k)
+        if self.is_visible():
+            self._ensure_height(px(target[1]))
 
     def _ensure_height(self, need: int):
         w = self.win
@@ -1549,6 +1817,36 @@ class Overlay:
                 self.win.after_cancel(self._copy_job)
             self._copy_job = self.win.after(1200, lambda: self.copy_btn.config(text="Salin"))
 
+    # ---------- ganti tema: bangun ulang jendela dengan isi yang sama ----------
+    def snapshot(self) -> dict:
+        self.persist()
+        return {"visible": self.is_visible(), "view": self.view, "text": self.text.get("1.0", "end-1c"),
+                "answer": self.answer, "ready": self.answer_ready, "status": self.status.cget("text"),
+                "rw_in": self.rw.inp.get("1.0", "end-1c"), "rw_out": self.rw.result}
+
+    def restore(self, st: dict):
+        if st["ready"] or st["answer"]:
+            self.set_text(st["text"])
+            self.answer, self.answer_ready = st["answer"], st["ready"]
+            self.status.config(text=st["status"])
+        if st["rw_in"]:
+            self.rw.inp.insert("1.0", st["rw_in"])
+        if st["rw_out"]:
+            self.rw.result = st["rw_out"]
+            self.rw._set_out(st["rw_out"])
+        self.show_view(st["view"])
+        if st["visible"]:
+            self.show()
+
+    def destroy(self):
+        for j in (self._fade_job, self._dots_job, self._hide_job, self._copy_job):
+            if j:
+                try:
+                    self.win.after_cancel(j)
+                except Exception:  # noqa: BLE001
+                    pass
+        self.win.destroy()
+
     # ---------- tampil / sembunyi ----------
     def is_visible(self) -> bool:
         return self.win.state() != "withdrawn"
@@ -1642,12 +1940,8 @@ class SettingsWindow:
         self.err.pack(fill="x", padx=px(20), pady=(px(6), 0))
         bf = tk.Frame(footer, bg=BG)
         bf.pack(fill="x", padx=px(20), pady=px(10))
-        tk.Button(bf, text="Simpan", command=self._save, bg=ACCENT, fg=BG, relief="flat",
-                  activebackground="#b4befe", activeforeground=BG, padx=px(22),
-                  font=(FONT, 10, "bold"), cursor="hand2").pack(side="right")
-        tk.Button(bf, text="Batal", command=self.close, bg=BAR, fg=FG, relief="flat",
-                  activebackground="#45475a", activeforeground=FG, padx=px(16),
-                  font=(FONT, 10), cursor="hand2").pack(side="right", padx=px(8))
+        ui.Pill(bf, "Simpan", self._save, kind="primary", size=10, pady=8, padx=24).pack(side="right")
+        ui.Pill(bf, "Batal", self.close, kind="secondary", size=10, pady=8, padx=18).pack(side="right", padx=px(8))
 
         # Area isi yang bisa di-scroll
         body = tk.Frame(w, bg=BG)
@@ -1685,17 +1979,15 @@ class SettingsWindow:
         self.v_model = tk.StringVar(value=cfg["model"])
         self._add("Model", self._entry(frm, self.v_model))
         tf = tk.Frame(frm, bg=BG)
-        tk.Button(tf, text="Tes koneksi", command=self._test, bg=BAR, fg=FG, relief="flat",
-                  activebackground="#45475a", activeforeground=FG, padx=px(10),
-                  cursor="hand2").pack(side="left")
+        ui.Pill(tf, "Tes koneksi", self._test, kind="secondary", size=9, pady=5).pack(side="left")
         self.test_lbl = tk.Label(tf, text="", bg=BG, fg=MUTED, font=(FONT, 9),
                                  wraplength=px(300), justify="left")
         self.test_lbl.pack(side="left", padx=px(10))
         self._add("", tf)
         self.v_mode = tk.StringVar(value=MODES[cfg["mode"]][0])
-        cb = ttk.Combobox(frm, textvariable=self.v_mode, state="readonly", width=22,
-                          values=[v[0] for v in MODES.values()])
-        self._add("Mode jawaban", cb)
+        seg = ui.Segmented(frm, [(k, MODES[k][0]) for k in MODES], cfg["mode"],
+                           command=lambda k: self.v_mode.set(MODES[k][0]), size=10, pady=5)
+        self._add("Mode jawaban", seg)
 
         # --- Hotkey ---
         self._section("HOTKEY  (klik kolom, lalu tekan kombinasi tombol)")
@@ -1711,6 +2003,15 @@ class SettingsWindow:
 
         # --- Tampilan ---
         self._section("TAMPILAN")
+        self.v_theme = tk.StringVar(value=cfg["theme"] if cfg["theme"] in theme.THEMES else theme.DEFAULT)
+        sw_row = tk.Frame(frm, bg=BG)
+        self.swatches = {}
+        for i, (key, _name) in enumerate(theme.names()):
+            sw_ = ui.ThemeSwatch(sw_row, theme.THEMES[key], selected=(key == self.v_theme.get()),
+                                 command=self._pick_theme, bg=BG)
+            sw_.grid(row=i // 3, column=i % 3, padx=(0, px(8)), pady=(0, px(8)))
+            self.swatches[key] = sw_
+        self._add("Tema warna", sw_row)
         self.v_alpha = tk.DoubleVar(value=float(cfg["alpha"]))
         sc = tk.Scale(frm, from_=0.5, to=1.0, resolution=0.02, orient="horizontal",
                       variable=self.v_alpha, bg=BG, fg=FG, troughcolor=FIELD,
@@ -1732,12 +2033,10 @@ class SettingsWindow:
         vf = tk.Frame(frm, bg=BG)
         vf.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
         tk.Label(vf, text=f"Floating AI v{__version__}", bg=BG, fg=MUTED, font=(FONT, 8)).pack(side="left")
-        for text, cmd in (("Lihat changelog", lambda: app.show_changelog(changelog.load(), "Riwayat perubahan")),
+        for text, cmd in (("Buka panduan", app.show_onboarding),
+                          ("Lihat changelog", lambda: app.show_changelog(changelog.load(), "Riwayat perubahan")),
                           ("Cek update sekarang", lambda: app.check_updates(manual=True))):
-            b = tk.Label(vf, text=text, bg=BAR, fg=FG, cursor="hand2", font=(FONT, 8, "bold"),
-                         padx=px(8), pady=px(2))
-            b.pack(side="left", padx=(px(8), 0))
-            b.bind("<Button-1>", lambda e, c=cmd: c())
+            ui.Pill(vf, text, cmd, kind="secondary", size=8, pady=3, padx=9).pack(side="left", padx=(px(8), 0))
         self.row += 1
 
         self._guard_wheel(frm)
@@ -1783,7 +2082,7 @@ class SettingsWindow:
                           highlightthickness=1, highlightbackground=BAR, font=(FONT, 10))
 
     def _check(self, text, var, cmd=None):
-        cb = tk.Checkbutton(self.frm, text=text, variable=var, command=cmd, bg=BG, fg=FG,
+        cb = tk.Checkbutton(self.frm, highlightthickness=0, bd=0, text=text, variable=var, command=cmd, bg=BG, fg=FG,
                             selectcolor=FIELD, activebackground=BG, activeforeground=FG,
                             font=(FONT, 10), anchor="w")
         cb.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=px(2))
@@ -1797,22 +2096,12 @@ class SettingsWindow:
             self.set_test(False, "Isi API key dulu.")
             return
         self.test_lbl.config(text="Menguji…", fg=AMBER)
+        start_connection_test(key, model)
 
-        def run():
-            known = False
-            try:
-                c = gemini.Client(api_key=key)
-                next(iter(c.models.list()), None)          # apakah key dikenali Google?
-                known = True
-                c.models.generate_content(model=model, contents="Balas hanya dengan satu kata: OK")
-                post(("test_result", True, "Terhubung ✓"))
-            except Exception as e:  # noqa: BLE001
-                log.exception("Tes koneksi gagal")
-                msg = friendly_error(e)
-                if known:
-                    msg = "API key dikenali Google ✓, tetapi pemanggilan model ditolak.\n" + msg
-                post(("test_result", False, msg))
-        threading.Thread(target=run, daemon=True).start()
+    def _pick_theme(self, key: str):
+        self.v_theme.set(key)
+        for k, sw_ in self.swatches.items():
+            sw_.set_selected(k == key)
 
     def set_test(self, ok: bool, msg: str):
         self.test_lbl.config(text=msg, fg=GREEN if ok else RED)
@@ -1848,6 +2137,7 @@ class SettingsWindow:
         cfg["auto_copy"] = bool(self.v_copy.get())
         cfg["check_updates"] = bool(self.v_upd.get())
         cfg["auto_update"] = bool(self.v_autoupd.get())
+        cfg["theme"] = self.v_theme.get()
         cfg.data.update(hk)
 
         if sys.platform == "win32" and bool(self.v_auto.get()) != bool(cfg["autostart"]):
@@ -1874,6 +2164,8 @@ class App:
         self.root.withdraw()
         self.root.report_callback_exception = lambda *a: log.error("Tk error", exc_info=a)
         SCALE = max(1.0, self.root.winfo_fpixels("1i") / 96.0)
+        ui.configure(font=FONT, px=px, icon_fn=icon_photo)
+        sync_theme(self.cfg["theme"])
         self.dnd = False
         try:
             from tkinterdnd2 import TkinterDnD
@@ -1884,6 +2176,7 @@ class App:
         self.busy = False
         self.chat = None
         self.update_dialog = None
+        self.onboarding = None
         self.changelog_win = None
         self.update_busy = False
         self.conv_busy = False
@@ -1900,9 +2193,14 @@ class App:
         self.root.after(80, self.poll)
         self.root.after(6000, self.trim_memory)
         self.root.after(1800, self.maybe_show_whatsnew)
-        if not self.cfg.api_key():
+        if not self.cfg["onboarded"] and not self.cfg.api_key():
+            self.root.after(700, self.show_onboarding)          # pengguna baru: panduan lengkap
+        elif not self.cfg.api_key():
             self.root.after(500, self.open_settings)
         else:
+            if not self.cfg["onboarded"]:                       # pengguna lama yang sudah punya key
+                self.cfg["onboarded"] = True
+                self.cfg.save()
             self.root.after(1200, self._startup_notice)
         if self.cfg["check_updates"]:
             self.root.after(4000, lambda: self.check_updates(manual=False))
@@ -1924,7 +2222,7 @@ class App:
         self.root.option_add("*TCombobox*Listbox.font", "{%s} 9" % FONT)
         self.root.option_add("*TCombobox*Listbox.foreground", FG)
         self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
-        self.root.option_add("*TCombobox*Listbox.selectForeground", BG)
+        self.root.option_add("*TCombobox*Listbox.selectForeground", ON_ACCENT)
 
     # ---------- hotkey ----------
     def _hotkey_mapping(self, source) -> dict:
@@ -1974,6 +2272,7 @@ class App:
             pystray.MenuItem("Pengaturan…", put("settings")),
             pystray.MenuItem("Cek update…", put("check_update")),
             pystray.MenuItem("Apa yang baru…", put("show_changelog")),
+            pystray.MenuItem("Panduan penggunaan…", put("show_onboarding")),
             pystray.MenuItem("Mulai bersama Windows", put("autostart"),
                              checked=lambda item: bool(self.cfg["autostart"]),
                              visible=sys.platform == "win32"),
@@ -2093,6 +2392,31 @@ class App:
                 self.changelog_win = None
         self.changelog_win = ChangelogDialog(self, entries, title)
 
+    def apply_theme(self, key: str):
+        """Ganti tema langsung: bangun ulang jendela utama dengan warna baru dan isi yang sama."""
+        if key == theme.cur.key:
+            return
+        sync_theme(key)
+        self._style()
+        old = self.overlay
+        state = old.snapshot()
+        self.overlay = Overlay(self)
+        old.destroy()
+        self.overlay.restore(state)
+        try:
+            self.tray.icon = make_icon_image(64)
+        except Exception:  # noqa: BLE001
+            log.exception("Ikon tray gagal diperbarui")
+
+    def show_onboarding(self):
+        if self.onboarding is not None:
+            try:
+                self.onboarding.win.lift()
+                return
+            except tk.TclError:
+                self.onboarding = None
+        self.onboarding = OnboardingDialog(self)
+
     def maybe_show_whatsnew(self):
         """Tampilkan perubahan otomatis hanya sekali, saat pertama kali program berjalan setelah update."""
         last, cur = self.cfg["last_seen_version"], __version__
@@ -2184,9 +2508,13 @@ class App:
                 self._notify(ev[1])
         elif kind == "update_result":
             self.on_update_result(*ev[1:])
+        elif kind == "show_onboarding":
+            self.show_onboarding()
         elif kind == "test_result":
             if self.settings:
                 self.settings.set_test(ev[1], ev[2])
+            if self.onboarding is not None:
+                self.onboarding.set_test(ev[1], ev[2])
         elif kind == "quit":
             self.quit()
 
@@ -2197,7 +2525,7 @@ class App:
         key = self.cfg.api_key()
         if not key:
             self.overlay.show()
-            self.overlay.show_answer("API key belum diisi.\nBuka Pengaturan (⚙) untuk mengisinya.",
+            self.overlay.show_answer("API key belum diisi.\nBuka Pengaturan (tombol roda gigi) untuk mengisinya.",
                                      False, 0)
             self.open_settings()
             return
@@ -2300,7 +2628,7 @@ class App:
 
         def get_client():
             if not key:
-                raise ValueError("Mode AI butuh API key. Isi di Pengaturan (⚙).")
+                raise ValueError("Mode AI butuh API key. Isi di Pengaturan (tombol roda gigi).")
             if "c" not in holder:
                 holder["c"] = gemini.Client(api_key=key)
             return holder["c"]
@@ -2327,7 +2655,7 @@ class App:
             return
         key = self.cfg.api_key()
         if not key:
-            panel.set_status("API key belum diisi. Buka Pengaturan (⚙).", RED)
+            panel.set_status("API key belum diisi. Buka Pengaturan (tombol roda gigi).", RED)
             self.open_settings()
             return
         self.rw_busy = True
@@ -2376,6 +2704,8 @@ class App:
         self.settings = SettingsWindow(self)
 
     def after_settings_change(self):
+        if self.cfg["theme"] != theme.cur.key:
+            self.apply_theme(self.cfg["theme"])
         self.overlay.apply_config()
         self.apply_hotkeys()
         try:

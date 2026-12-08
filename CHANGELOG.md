@@ -5,6 +5,19 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.0.0] - 2026-12-06
+### Ditambahkan
+- **Panduan untuk pengguna baru**, muncul otomatis saat program pertama kali dibuka: perkenalan fitur, langkah memasang API key dari Google AI Studio (ada tombol buka AI Studio dan tes koneksi), serta cara memakai tiap tab beserta daftar hotkey. Bisa dibuka lagi lewat tombol **?** di jendela, menu tray **Panduan penggunaan…**, atau Pengaturan → **Buka panduan**.
+- **Lima tema warna:** Matte Black (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua, masing-masing dengan aksen yang cocok. Pilih di Pengaturan → Tampilan; tema langsung diterapkan tanpa restart. Semua tema lulus uji kontras warna (teks utama minimal 7:1).
+### Diubah
+- **Tata letak baru yang lebih ramah:** header ringkas (bantuan, pengaturan, tutup), tiga tab yang jelas terlihat sebagai tombol (**Tanya AI**, **Konversi**, **Tulis ulang**), tombol **Scan layar** dan **Scan area** yang besar lengkap dengan petunjuk hotkey, dan **mode jawaban berupa tombol pilihan** (Direct / Jelaskan / Terjemah) dengan penjelasan singkat, bukan lagi tulisan.
+- Mode Parafrase / Humanize juga memakai tombol pilihan.
+- Semua tombol memakai gaya membulat yang seragam dengan efek sorot dan tekan.
+- Ukuran jendela bawaan lebih besar (460×560) agar kontrol lebih lega. Ikon bantuan, pengaturan, dan tutup digambar sendiri sehingga tampil sama di semua komputer.
+### Catatan
+- Tampilan berubah total, jadi ini rilis mayor. Pengaturan lamamu tetap terbawa; tema bawaan sekarang Matte Black.
+- Pengguna lama yang sudah punya API key tidak akan melihat panduan otomatis; panduan bisa dibuka kapan saja.
+
 ## [2.5.0] - 2026-12-05
 ### Ditambahkan
 - **Pembaruan otomatis** dari GitHub Releases: program memberi tahu saat ada versi baru; tombol **Perbarui sekarang** mengunduh, memverifikasi checksum SHA-256, memasang, lalu memulai ulang sendiri. Ada juga **Lewati versi ini** dan opsi **Pasang update otomatis** di Pengaturan.

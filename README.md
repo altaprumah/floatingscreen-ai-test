@@ -11,7 +11,9 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 ## Fitur
 
 - **Hotkey global** (bawaan `Ctrl+Alt+A`) → screenshot → jawaban AI di jendela melayang
-- **Toolbar bergambar** di jendela: satu klik untuk Scan layar, Scan area, atau Konversi file
+- **Tampilan modern dan mudah dipakai:** tiga tab yang jelas (Tanya AI, Konversi, Tulis ulang), tombol Scan yang besar, dan mode jawaban berupa tombol pilihan
+- **Lima tema warna:** Matte Black (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua; ganti kapan saja di Pengaturan tanpa restart
+- **Panduan untuk pengguna baru** yang muncul saat pertama kali dibuka, termasuk cara memasang API key
 - **Converter file (seret & lepas) ala iLovePDF:** ke Markdown, ke PDF, gabung PDF, PDF → gambar/teks/Word, pisah, ambil halaman, putar, dan kompres PDF, tanpa perlu membuka website
 - **Tulis ulang teks:** mode **Parafrase** dan **Humanize** (membuat tulisan terdengar lebih natural), dengan pilihan gaya dan bahasa hasil
 - **Pilih area layar** (`Ctrl+Alt+S`): seret mouse untuk memilih bagian layar saja, jadi hasilnya lebih akurat dan lebih cepat
@@ -25,16 +27,32 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 - **Ringan:** terhubung ke Gemini langsung lewat REST tanpa library AI tambahan, jadi pemakaian RAM dan ukuran `.exe` kecil
 - Ringan, tanpa instalasi: cukup satu file `.exe`
 
-## Unduh dan pakai (Windows)
+## Memulai (tutorial)
+
+### 1. Unduh dan buka
 
 1. Buka halaman [**Releases**](https://github.com/altaprumah/floatingscreen-ai-test/releases) dan unduh `FloatingAI.exe`.
-2. Klik dua kali. Ikon akan muncul di system tray (dekat jam; klik panah `^` jika tersembunyi).
-3. Saat pertama dibuka, jendela **Pengaturan** muncul. Tempel API key Gemini kamu, klik **Tes koneksi**, lalu **Simpan**.
-4. Tampilkan sesuatu di layar dan tekan `Ctrl+Alt+A`.
+2. Klik dua kali. **Panduan** empat langkah muncul otomatis saat pertama kali dibuka, dan ikon program muncul di system tray (dekat jam; klik panah `^` jika tersembunyi).
 
-### Mendapatkan API key
+### 2. Pasang API key Gemini (sekitar 3 menit)
 
-Setiap pengguna memakai **API key miliknya sendiri**. Buat di [Google AI Studio](https://aistudio.google.com/apikey). Ada kuota gratis, tetapi ketersediaan, batas, dan harganya ditentukan Google dan bisa berbeda antar akun; sebagian akun tidak mendapat akses free tier (lihat Pemecahan masalah).
+Program ini memakai Gemini API milik akun Google-mu sendiri.
+
+1. Buka [Google AI Studio](https://aistudio.google.com/apikey) (tombolnya ada di panduan) dan masuk dengan akun Google.
+2. Pilih **Create API key** (Buat kunci API), pilih atau buat project, lalu salin kuncinya.
+3. Tempel kuncinya di panduan (atau di **Pengaturan**), klik **Tes koneksi**, lalu lanjut/simpan.
+
+**Perlu langganan Gemini Plus atau Pro?** Tidak. Langganan Google AI (Plus/Pro/Ultra) hanya berlaku di aplikasi Gemini dan situs AI Studio, sedangkan pemakaian API ditagih terpisah. Jadi langganan itu tidak diperlukan dan juga tidak membuka akses API. Akun yang memenuhi syarat biasanya mendapat free tier (gratis, kuota terbatas). Jika muncul pesan "free tier is not available", akunmu belum mendapat free tier: coba akun Google lain, atau isi kredit lewat bagian Billing di AI Studio (berbayar sesuai pemakaian). Syarat dan harga ditentukan Google dan bisa berubah. Jaga kerahasiaan API key-mu.
+
+Rujukan resmi Google: [penagihan Gemini API](https://ai.google.dev/gemini-api/docs/billing) dan [paket Google AI](https://ai.google.dev/gemini-api/docs/google-ai-plans).
+
+### 3. Pakai
+
+- **Tab Tanya AI:** pilih **Mode jawaban** (Direct, Jelaskan, atau Terjemah), lalu klik **Scan layar** (seluruh layar) atau **Scan area** (pilih bagian tertentu). Jawabannya muncul di bawah; tanya lanjutan lewat kolom di bagian bawah.
+- **Tab Konversi:** seret file ke kotak, pilih tujuan di **Ubah ke**, hasilnya tersimpan di samping file asli.
+- **Tab Tulis ulang:** tempel teks, pilih **Parafrase** atau **Humanize**, lalu klik **Tulis ulang**.
+- **Tema warna:** Pengaturan (roda gigi di pojok kanan atas) → Tampilan → pilih Matte Black, Putih, Abu-abu, Ungu, atau Biru Tua.
+- **Panduan** bisa dibuka lagi kapan saja lewat tombol **?** di jendela, menu ikon tray, atau Pengaturan → **Buka panduan**.
 
 ## Converter file (ala iLovePDF, berjalan di komputermu)
 
