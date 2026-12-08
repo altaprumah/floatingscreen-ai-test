@@ -5,6 +5,15 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.10.0] - 2026-12-09
+### Ditambahkan
+- **Auto scan (pindai saat menggulir).** Tombol baru di tab **Tanya AI**, hotkey `Ctrl+Alt+W`, dan menu tray. Saat aktif, program memantau roda mouse: setiap kali kamu berhenti menggulir, layar dipotret lalu dijawab otomatis dan ditandai `— Pindai #n · jam —`. Sesi berhenti saat kamu menekan **Stop auto scan**, `Esc`, hotkey yang sama, atau pindah tab. Jeda setelah berhenti menggulir dan batas pindai per sesi bisa diatur di **Pengaturan → Pindai otomatis**.
+### Diubah
+- **Tema bawaan berganti** dari Matte Black beraksen oranye menjadi **Matte Indigo**: latar hitam kebiruan dengan aksen indigo yang lembut. Lima tema tetap tersedia dan semuanya lulus uji kontras WCAG.
+### Catatan
+- **Screenshot tidak pernah disimpan ke penyimpanan.** Hasil scan layar, scan area, maupun auto scan hanya berada di memori selama diproses, lalu dilepas (buffer layar ditutup segera). Tidak ada file gambar sementara di disk, jadi tidak memakan penyimpanan — cocok untuk laptop dengan ruang terbatas.
+- Auto scan memakai satu permintaan Gemini per pindai. Batas bawaan 10 pindai per sesi (bisa diubah, 0 = tanpa batas) supaya kuota API tetap aman.
+
 ## [3.0.0] - 2026-12-06
 ### Ditambahkan
 - **Panduan untuk pengguna baru**, muncul otomatis saat program pertama kali dibuka: perkenalan fitur, langkah memasang API key dari Google AI Studio (ada tombol buka AI Studio dan tes koneksi), serta cara memakai tiap tab beserta daftar hotkey. Bisa dibuka lagi lewat tombol **?** di jendela, menu tray **Panduan penggunaan…**, atau Pengaturan → **Buka panduan**.

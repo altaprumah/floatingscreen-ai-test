@@ -8,4 +8,8 @@ dist/
 icon.ico
 *.log
 .env
+.env.*
 config.json
+
+# Dokumen konteks lokal (jangan di-upload ke GitHub)
+PROJECT_CONTEXT.md

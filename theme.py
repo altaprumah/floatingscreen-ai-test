@@ -1,7 +1,7 @@
 """
 Tema warna Floating AI.
 
-Lima tema: Matte Black (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua. Tiap tema punya aksen yang cocok.
+Lima tema: Matte Indigo (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua. Tiap tema punya aksen yang cocok.
 Modul ini tidak bergantung pada tkinter, jadi kontras warnanya bisa diuji otomatis (lihat contrast()).
 """
 
@@ -65,9 +65,9 @@ def _make(key, name, scheme, bg, surface, field, border, fg, muted, accent, on_a
 
 
 THEMES = {p.key: p for p in (
-    _make("matte", "Matte Black", "dark",
-          bg="#141414", surface="#1f1f21", field="#0d0d0e", border="#2e2e31",
-          fg="#ececee", muted="#a0a0a8", accent="#f97316", on_accent="#141414",
+    _make("matte", "Matte Indigo", "dark",
+          bg="#101114", surface="#1a1c22", field="#0b0c0f", border="#2a2d36",
+          fg="#eceef3", muted="#9aa0ae", accent="#818cf8", on_accent="#101114",
           green="#4ade80", amber="#fbbf24", red="#f87171"),
     _make("putih", "Putih", "light",
           bg="#f7f7f9", surface="#e9e9ee", field="#ffffff", border="#cfcfd8",

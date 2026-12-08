@@ -35,7 +35,7 @@ from tkinter.scrolledtext import ScrolledText
 
 import pystray
 from PIL import Image, ImageDraw, ImageFont
-from pynput import keyboard
+from pynput import keyboard, mouse
 
 import converters as cv
 import gemini
@@ -46,7 +46,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.0.0"
+__version__ = "3.10.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -82,8 +82,11 @@ DEFAULTS = {
     "hotkey_area": "<ctrl>+<alt>+s",
     "hotkey_convert": "<ctrl>+<alt>+c",
     "hotkey_rewrite": "<ctrl>+<alt>+r",
+    "hotkey_autoscan": "<ctrl>+<alt>+w",
     "convert_autosave": False,
     "convert_tool": "md",
+    "auto_scan_delay": 2,
+    "auto_scan_max": 10,
     "rewrite_mode": "parafrase",
     "rewrite_style": "standar",
     "rewrite_lang": "auto",
@@ -101,6 +104,10 @@ DEFAULTS = {
     "onboarded": False,
     "win_w": None, "win_h": None, "win_x": None, "win_y": None,
 }
+
+# Semua kunci hotkey yang bisa diubah pengguna (dipakai untuk validasi jumlah & reset ke default).
+HOTKEY_KEYS = ("hotkey_ask", "hotkey_area", "hotkey_convert", "hotkey_rewrite",
+               "hotkey_autoscan", "hotkey_toggle", "hotkey_mode", "hotkey_quit")
 
 MODES = {
     "direct": ("Direct", (
@@ -545,6 +552,87 @@ class HotkeyEntry(tk.Entry):
         return "break"
 
 
+# ============================== AUTO SCAN (PINDAI SAAT MENGGULIR) ==============================
+class ScrollWatcher:
+    """Pantau roda mouse di seluruh sistem, lalu panggil on_idle() setelah pengguna berhenti menggulir.
+
+    Cara kerja: setiap kali roda mouse berputar, waktu terakhir dicatat. Bila tidak ada gulir lagi
+    selama `delay` detik, on_idle() dipanggil satu kali. Gulir berikutnya memicu panggilan baru.
+
+    Catatan: kelas ini hanya memantau *kejadian gulir* — tidak membaca isi layar dan tidak menyimpan
+    apa pun. Screenshot diambil oleh pemanggil (App) di memori, tidak pernah ditulis ke disk.
+    """
+
+    def __init__(self, on_idle, delay: float = 2.0, poll: float = 0.08):
+        self.on_idle = on_idle
+        self.delay = max(0.5, float(delay))
+        self.poll = poll
+        self._listener = None
+        self._thread = None
+        self._stop = threading.Event()
+        self._lock = threading.Lock()
+        self._last = 0.0
+        self._dirty = False
+        self._paused = False
+
+    # ---------- siklus hidup ----------
+    def start(self):
+        self.stop()
+        self._stop.clear()
+        self._dirty = self._paused = False
+        self._last = time.monotonic()
+        try:
+            self._listener = mouse.Listener(on_scroll=self._on_scroll)
+            self._listener.start()
+        except Exception:  # noqa: BLE001
+            log.exception("Pemantau gulir tidak bisa dijalankan")
+            self._listener = None
+            return False
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self):
+        self._stop.set()
+        if self._listener is not None:
+            try:
+                self._listener.stop()
+            except Exception:  # noqa: BLE001
+                pass
+            self._listener = None
+        self._thread = None
+
+    @property
+    def running(self) -> bool:
+        return self._listener is not None and not self._stop.is_set()
+
+    def pause(self, flag: bool = True):
+        """Saat gambar sedang diambil/diproses, gulir yang terjadi diabaikan agar tidak menumpuk."""
+        with self._lock:
+            self._paused = bool(flag)
+            self._dirty = False
+
+    # ---------- kejadian ----------
+    def _on_scroll(self, _x, _y, _dx, _dy):
+        with self._lock:
+            self._last = time.monotonic()
+            self._dirty = True
+
+    def _run(self):
+        while not self._stop.is_set():
+            time.sleep(self.poll)
+            with self._lock:
+                fire = (self._dirty and not self._paused
+                        and (time.monotonic() - self._last) >= self.delay)
+                if fire:
+                    self._dirty = False
+            if fire:
+                try:
+                    self.on_idle()
+                except Exception:  # noqa: BLE001
+                    log.exception("Auto scan gagal dijalankan")
+
+
 # ============================== PILIH AREA ==============================
 class AreaSelector:
     """Layar penuh berisi screenshot beku; seret mouse untuk memilih area."""
@@ -611,6 +699,7 @@ class AreaSelector:
         if self.done:
             return
         self.done = True
+        self.photo = None                # lepas gambar layar beku dari memori (tidak pernah ke disk)
         self.win.destroy()
         self.app.root.after(30, lambda: self.on_done(box))
 
@@ -1546,6 +1635,7 @@ class Overlay:
         self.show_view("ai")
         self.win.bind("<Enter>", lambda e: self._cancel_autohide())
         self.win.bind("<Leave>", self._on_leave)
+        self.win.bind("<Escape>", self._on_escape)
 
     def _build_ai(self, v):
         pad = px(10)
@@ -1564,6 +1654,13 @@ class Overlay:
         self.hint_scan.grid(row=1, column=0, pady=(px(2), 0))
         self.hint_area = tk.Label(act, bg=BG, fg=MUTED, font=(FONT, 8))
         self.hint_area.grid(row=1, column=1, pady=(px(2), 0))
+
+        # auto scan: pindai layar otomatis setiap kali pengguna berhenti menggulir
+        self.btn_autoscan = ui.Pill(act, "Auto scan saat menggulir", self.app.toggle_autoscan,
+                                    kind="secondary", icon_kind="scan", size=9, pady=6)
+        self.btn_autoscan.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(px(8), 0))
+        self.autoscan_lbl = tk.Label(act, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w", justify="left")
+        self.autoscan_lbl.grid(row=3, column=0, columnspan=2, sticky="w", pady=(px(3), 0))
 
         # pilihan mode: tombol segmen (bukan teks)
         mrow = tk.Frame(v, bg=BG)
@@ -1644,7 +1741,11 @@ class Overlay:
         c = self.app.cfg
         return (f"Siap menjawab.\n\nKlik Scan layar (atau tekan {pretty_hotkey(c['hotkey_ask'])}) untuk "
                 f"membaca seluruh layar, atau Scan area ({pretty_hotkey(c['hotkey_area'])}) untuk memilih "
-                "bagian tertentu. Hasilnya muncul di sini; kamu bisa bertanya lanjutan lewat kolom di bawah.")
+                "bagian tertentu. Hasilnya muncul di sini; kamu bisa bertanya lanjutan lewat kolom di bawah.\n\n"
+                f"Auto scan ({pretty_hotkey(c['hotkey_autoscan'])}): pindai layar otomatis setiap kali kamu "
+                "berhenti menggulir, sampai kamu menekan Stop.\n\n"
+                "Screenshot hanya diproses di memori dan tidak pernah disimpan ke disk, jadi tidak memakan "
+                "penyimpanan.")
 
     def set_text(self, content: str, color: str = None):
         self.text.configure(state="normal", fg=color or FG)
@@ -1666,6 +1767,16 @@ class Overlay:
         c = self.app.cfg
         self.hint_scan.config(text=pretty_hotkey(c["hotkey_ask"]))
         self.hint_area.config(text=pretty_hotkey(c["hotkey_area"]))
+        self._set_autoscan_hint(bool(self.app.autoscan))
+
+    def _set_autoscan_hint(self, active: bool):
+        if active:
+            self.autoscan_lbl.config(
+                text="Auto scan aktif: gulir layar, hasil muncul otomatis. Tekan Stop atau Esc untuk berhenti.",
+                fg=ACCENT)
+        else:
+            self.autoscan_lbl.config(
+                text=f"Auto scan: mati · {pretty_hotkey(self.app.cfg['hotkey_autoscan'])}", fg=MUTED)
 
     def apply_config(self):
         self._apply_text_font()
@@ -1673,7 +1784,7 @@ class Overlay:
             self.win.attributes("-alpha", float(self.app.cfg["alpha"]))
         self.update_mode()
         self.update_hints()
-        if not self.answer_ready and not self._processing:
+        if not self.answer_ready and not self._processing and not self.app.autoscan:
             self.set_text(self.ready_text())
 
     def change_font(self, delta: int):
@@ -1684,6 +1795,8 @@ class Overlay:
 
     # ---------- tampilan: AI / converter / tulis ulang ----------
     def show_view(self, name: str):
+        if name != "ai" and getattr(self.app, "autoscan", False):
+            self.app.stop_autoscan("Auto scan dihentikan (pindah tab).")
         self.view = name
         self.nav.set(name)
         for v in (self.ai_view, self.conv, self.rw):
@@ -1816,6 +1929,64 @@ class Overlay:
             if self._copy_job:
                 self.win.after_cancel(self._copy_job)
             self._copy_job = self.win.after(1200, lambda: self.copy_btn.config(text="Salin"))
+
+    # ---------- auto scan: pindai saat pengguna menggulir ----------
+    def begin_autoscan_session(self):
+        """Sesi dimulai: tombol menjadi Stop dan area jawaban direset."""
+        self._cancel_autohide()
+        if self._dots_job:
+            self.win.after_cancel(self._dots_job)
+            self._dots_job = None
+        self._processing = False
+        self.answer, self.answer_ready = "", False
+        self.btn_autoscan.config(text="Stop auto scan", kind="primary")
+        self._set_autoscan_hint(True)
+        self.show_view("ai")
+        self.set_text("Auto scan aktif.\n\n"
+                      "Buka jendela lain (browser, PDF, materi kuliah) lalu gulir seperti biasa. Setiap kali "
+                      "kamu berhenti menggulir, layar dipotret dan jawabannya muncul di sini — bergantian "
+                      "dengan aktivitasmu.\n\n"
+                      "Tekan Stop (atau Esc) kapan saja untuk mengakhiri.")
+        self.set_status("Auto scan aktif", GREEN)
+
+    def begin_autoscan(self, n: int):
+        self._cancel_autohide()
+        self._processing = True
+        if n == 1:
+            self.set_text("")
+        self.set_status(f"Memindai layar #{n}…", AMBER)
+
+    def append_autoscan(self, n: int, text: str, ok: bool, elapsed: float):
+        self._processing = False
+        head = f"— Pindai #{n} · {time.strftime('%H:%M:%S')} —"
+        if not ok:
+            self.append_text(f"\n\n{head}\n{text}", "err")
+            self.set_status(f"Pindai #{n} gagal · menunggu gulir berikutnya…", RED)
+            return
+        block = f"{head}\n{text}"
+        self.answer = (f"{self.answer}\n\n{block}" if self.answer else block).strip()
+        self.answer_ready = True
+        self.append_text(("\n\n" if n > 1 else "") + block, "a")
+        self.set_status(f"Pindai #{n} selesai · {elapsed:.1f} dtk", GREEN)
+        if self.app.cfg["auto_copy"]:
+            self.copy_answer(silent=True)
+
+    def end_autoscan_session(self, reason: str):
+        if self._dots_job:
+            self.win.after_cancel(self._dots_job)
+            self._dots_job = None
+        self._processing = False
+        self.btn_autoscan.config(text="Auto scan saat menggulir", kind="secondary")
+        self._set_autoscan_hint(False)
+        self.set_status(reason, MUTED)
+        if self.answer_ready:
+            self._arm_autohide()
+
+    def _on_escape(self, _e=None):
+        if self.app.autoscan:
+            self.app.stop_autoscan("Auto scan dihentikan.")
+            return "break"
+        return None
 
     # ---------- ganti tema: bangun ulang jendela dengan isi yang sama ----------
     def snapshot(self) -> dict:
@@ -1996,10 +2167,23 @@ class SettingsWindow:
                            ("hotkey_area", "Tanya area layar"),
                            ("hotkey_convert", "Buka converter file"),
                            ("hotkey_rewrite", "Buka tulis ulang"),
+                           ("hotkey_autoscan", "Auto scan (pindai saat menggulir)"),
                            ("hotkey_toggle", "Tampil / sembunyi"),
                            ("hotkey_mode", "Ganti mode"), ("hotkey_quit", "Keluar")):
             self.hk[key] = HotkeyEntry(frm, cfg[key])
             self._add(label, self.hk[key])
+
+        # --- Auto scan ---
+        self._section("PINDAI OTOMATIS (AUTO SCAN)")
+        self.v_scan_delay = tk.IntVar(value=int(cfg["auto_scan_delay"]))
+        self._add("Jeda setelah berhenti menggulir (detik)", self._spin(self.v_scan_delay, 1, 10))
+        self.v_scan_max = tk.IntVar(value=int(cfg["auto_scan_max"]))
+        self._add("Batas pindai per sesi (0 = tanpa batas)", self._spin(self.v_scan_max, 0, 50))
+        tk.Label(frm, text="Auto scan memotret layar setiap kali kamu berhenti menggulir, lalu bertanya ke "
+                           "Gemini. Screenshot hanya diproses di memori dan tidak pernah disimpan ke disk.",
+                 bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(430), justify="left").grid(
+            row=self.row, column=0, columnspan=2, sticky="w")
+        self.row += 1
 
         # --- Tampilan ---
         self._section("TAMPILAN")
@@ -2131,8 +2315,10 @@ class SettingsWindow:
         try:
             cfg["font_size"] = max(8, min(24, int(self.v_font.get())))
             cfg["auto_hide_seconds"] = max(0, int(self.v_hide.get()))
+            cfg["auto_scan_delay"] = max(1, min(10, int(self.v_scan_delay.get())))
+            cfg["auto_scan_max"] = max(0, min(50, int(self.v_scan_max.get())))
         except (tk.TclError, ValueError):
-            self.err.config(text="Ukuran font / auto-sembunyi harus berupa angka.")
+            self.err.config(text="Ukuran font, auto-sembunyi, jeda, dan batas auto scan harus berupa angka.")
             return
         cfg["auto_copy"] = bool(self.v_copy.get())
         cfg["check_updates"] = bool(self.v_upd.get())
@@ -2175,6 +2361,9 @@ class App:
             log.exception("Drag & drop tidak tersedia; tombol 'Pilih file' tetap berfungsi")
         self.busy = False
         self.chat = None
+        self.autoscan = False           # sesi auto scan sedang berjalan?
+        self.autoscan_count = 0         # jumlah pindai pada sesi ini
+        self.scroll_watcher = None      # ScrollWatcher aktif (hanya saat auto scan)
         self.update_dialog = None
         self.onboarding = None
         self.changelog_win = None
@@ -2233,6 +2422,7 @@ class App:
             source["hotkey_area"]: put("ask_area"),
             source["hotkey_convert"]: put("open_convert"),
             source["hotkey_rewrite"]: put("open_rewrite"),
+            source["hotkey_autoscan"]: put("autoscan_toggle"),
             source["hotkey_toggle"]: put("toggle"),
             source["hotkey_mode"]: put("cycle_mode"),
             source["hotkey_quit"]: put("quit"),
@@ -2241,13 +2431,12 @@ class App:
     def apply_hotkeys(self):
         try:
             mapping = self._hotkey_mapping(self.cfg)
-            if len(mapping) < 7:
+            if len(mapping) < len(HOTKEY_KEYS):
                 raise ValueError("hotkey ganda")
             self.hotkeys.apply(mapping)
         except Exception:  # noqa: BLE001
             log.exception("Hotkey tidak valid, kembali ke default")
-            for k in ("hotkey_ask", "hotkey_area", "hotkey_convert", "hotkey_rewrite",
-                      "hotkey_toggle", "hotkey_mode", "hotkey_quit"):
+            for k in HOTKEY_KEYS:
                 self.cfg[k] = DEFAULTS[k]
             self.cfg.save()
             self.hotkeys.apply(self._hotkey_mapping(self.cfg))
@@ -2264,6 +2453,8 @@ class App:
         menu = pystray.Menu(
             pystray.MenuItem("Tanya sekarang (layar penuh)", put("ask")),
             pystray.MenuItem("Tanya area layar", put("ask_area")),
+            pystray.MenuItem("Auto scan (pindai saat menggulir)", put("autoscan_toggle"),
+                             checked=lambda item: bool(self.autoscan)),
             pystray.MenuItem("Converter file…", put("open_convert")),
             pystray.MenuItem("Tulis ulang (parafrase / humanize)…", put("open_rewrite")),
             pystray.MenuItem("Tampilkan / sembunyikan", put("toggle"), default=True),
@@ -2396,6 +2587,8 @@ class App:
         """Ganti tema langsung: bangun ulang jendela utama dengan warna baru dan isi yang sama."""
         if key == theme.cur.key:
             return
+        if self.autoscan:
+            self.stop_autoscan("Auto scan dihentikan (tema diganti).")
         sync_theme(key)
         self._style()
         old = self.overlay
@@ -2455,6 +2648,19 @@ class App:
             self.start_ask()
         elif kind == "ask_area":
             self.start_ask(area=True)
+        elif kind == "autoscan_toggle":
+            self.toggle_autoscan()
+        elif kind == "autoscan_trigger":
+            self._autoscan_capture()
+        elif kind == "autoscan_answer":
+            self.busy = False
+            if self.scroll_watcher is not None:
+                self.scroll_watcher.pause(False)
+            self.overlay.append_autoscan(ev[1], ev[2], ev[3], ev[4])
+            if self.autoscan:
+                self.overlay.show()
+            else:
+                trim_memory()
         elif kind == "open_convert":
             self.open_converter()
         elif kind == "open_rewrite":
@@ -2519,7 +2725,108 @@ class App:
             self.quit()
 
     # ---------- aksi ----------
+    def toggle_autoscan(self):
+        """Nyalakan / hentikan sesi auto scan (pindai layar tiap kali pengguna berhenti menggulir)."""
+        if self.autoscan:
+            self.stop_autoscan("Auto scan dihentikan.")
+        else:
+            self.start_autoscan()
+
+    def start_autoscan(self):
+        if self.autoscan:
+            return
+        key = self.cfg.api_key()
+        if not key:
+            self.overlay.show()
+            self.overlay.show_view("ai")
+            self.overlay.show_answer("API key belum diisi.\nBuka Pengaturan (tombol roda gigi) untuk mengisinya.",
+                                     False, 0)
+            self.open_settings()
+            return
+        if self.busy:
+            self.overlay.show()
+            self.overlay.set_status("Masih memproses, coba lagi sebentar…", AMBER)
+            return
+        self.autoscan, self.autoscan_count = True, 0
+        self.chat = None                       # tiap pindai berdiri sendiri (tidak menumpuk riwayat)
+        self.scroll_watcher = ScrollWatcher(on_idle=lambda: post(("autoscan_trigger",)),
+                                            delay=float(self.cfg["auto_scan_delay"]))
+        if not self.scroll_watcher.start():
+            self.autoscan, self.scroll_watcher = False, None
+            self.overlay.show()
+            self.overlay.set_status("Pemantau gulir gagal dijalankan di sistem ini.", RED)
+            return
+        self.overlay.show()
+        self.overlay.begin_autoscan_session()
+        try:
+            self.tray.update_menu()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def stop_autoscan(self, reason: str = "Auto scan dihentikan."):
+        was = self.autoscan
+        self.autoscan = False
+        if self.scroll_watcher is not None:
+            self.scroll_watcher.stop()
+            self.scroll_watcher = None
+        if was:
+            self.overlay.end_autoscan_session(reason)
+        trim_memory()                          # gambar sesi langsung dilepas dari memori
+        try:
+            self.tray.update_menu()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _autoscan_capture(self):
+        """Dipicu ScrollWatcher setelah pengguna berhenti menggulir: potret layar lalu tanya AI."""
+        if not self.autoscan or self.busy:
+            return
+        limit = int(self.cfg["auto_scan_max"] or 0)
+        if limit and self.autoscan_count >= limit:
+            self.stop_autoscan(f"Auto scan selesai: batas {limit} pindai per sesi tercapai.")
+            return
+        self.busy = True
+        if self.scroll_watcher is not None:
+            self.scroll_watcher.pause(True)     # gulir selama proses tidak dihitung
+        self.overlay.hide(persist=False)        # jendela tidak ikut terpotret
+        self.root.update()
+        time.sleep(0.12)
+        try:
+            raw = grab_screen()
+            img = prepare_image(raw)            # hanya di memori, tidak pernah ditulis ke disk
+            raw.close()                         # buffer layar penuh dilepas segera
+        except Exception as e:  # noqa: BLE001
+            log.exception("Auto scan: screenshot gagal")
+            self.busy = False
+            if self.scroll_watcher is not None:
+                self.scroll_watcher.pause(False)
+            self.overlay.show()
+            self.overlay.set_status(f"Gagal mengambil screenshot: {e}", RED)
+            return
+        self.autoscan_count += 1
+        n = self.autoscan_count
+        self.overlay.begin_autoscan(n)
+        self.overlay.show()
+        prompt = MODES[self.cfg["mode"]][1] + NO_MD
+        threading.Thread(target=self._autoscan_worker, daemon=True,
+                         args=(img, self.cfg.api_key(), self.cfg["model"], prompt, n)).start()
+
+    def _autoscan_worker(self, img, key, model, prompt, n):
+        t0 = time.time()
+        try:
+            client = gemini.Client(api_key=key)
+            resp = client.models.generate_content(model=model, contents=[img, prompt])
+            text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
+            post(("autoscan_answer", n, text, True, time.time() - t0))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Auto scan: panggilan Gemini gagal")
+            post(("autoscan_answer", n, friendly_error(e), False, time.time() - t0))
+        finally:
+            img = None                          # lepas referensi gambar secepat mungkin
+
     def start_ask(self, area: bool = False):
+        if self.autoscan:
+            self.stop_autoscan("Auto scan dihentikan (scan manual dijalankan).")
         if self.busy:
             return
         key = self.cfg.api_key()
@@ -2538,7 +2845,9 @@ class App:
             if area:
                 AreaSelector(self, raw, lambda box: self._on_area(raw, box))
             else:
-                self._submit(prepare_image(raw))
+                img = prepare_image(raw)      # hanya di memori; tidak pernah ditulis ke disk
+                raw.close()                   # buffer layar penuh langsung dilepas
+                self._submit(img)
         except Exception as e:  # noqa: BLE001
             log.exception("Screenshot / pemilih area gagal")
             self.busy = False
@@ -2547,10 +2856,13 @@ class App:
 
     def _on_area(self, raw, box):
         if box is None:               # dibatalkan
+            raw.close()
             self.busy = False
             return
         try:
-            self._submit(prepare_image(raw.crop(box)))
+            img = prepare_image(raw.crop(box))
+            raw.close()
+            self._submit(img)
         except Exception as e:  # noqa: BLE001
             log.exception("Gagal memproses area")
             self.busy = False
@@ -2706,6 +3018,8 @@ class App:
     def after_settings_change(self):
         if self.cfg["theme"] != theme.cur.key:
             self.apply_theme(self.cfg["theme"])
+        if self.scroll_watcher is not None:      # jeda auto scan baru langsung dipakai
+            self.scroll_watcher.delay = max(0.5, float(self.cfg["auto_scan_delay"]))
         self.overlay.apply_config()
         self.apply_hotkeys()
         try:
@@ -2725,6 +3039,10 @@ class App:
     def quit(self):
         self.quitting = True
         try:
+            if self.scroll_watcher is not None:      # lepaskan hook roda mouse sebelum keluar
+                self.scroll_watcher.stop()
+                self.scroll_watcher = None
+            self.autoscan = False
             self.overlay.persist()
             self.cfg.save()
             self.hotkeys.stop()

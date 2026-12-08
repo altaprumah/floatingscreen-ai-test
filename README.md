@@ -12,12 +12,14 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 
 - **Hotkey global** (bawaan `Ctrl+Alt+A`) → screenshot → jawaban AI di jendela melayang
 - **Tampilan modern dan mudah dipakai:** tiga tab yang jelas (Tanya AI, Konversi, Tulis ulang), tombol Scan yang besar, dan mode jawaban berupa tombol pilihan
-- **Lima tema warna:** Matte Black (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua; ganti kapan saja di Pengaturan tanpa restart
+- **Lima tema warna:** Matte Indigo (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua; ganti kapan saja di Pengaturan tanpa restart
 - **Panduan untuk pengguna baru** yang muncul saat pertama kali dibuka, termasuk cara memasang API key
 - **Converter file (seret & lepas) ala iLovePDF:** ke Markdown, ke PDF, gabung PDF, PDF → gambar/teks/Word, pisah, ambil halaman, putar, dan kompres PDF, tanpa perlu membuka website
 - **Tulis ulang teks:** mode **Parafrase** dan **Humanize** (membuat tulisan terdengar lebih natural), dengan pilihan gaya dan bahasa hasil
 - **Pilih area layar** (`Ctrl+Alt+S`): seret mouse untuk memilih bagian layar saja, jadi hasilnya lebih akurat dan lebih cepat
 - **Tanya lanjutan:** ketik pertanyaan susulan di jendela (mis. "jelaskan kenapa"), AI tetap ingat layar tadi
+- **Auto scan saat menggulir** (`Ctrl+Alt+W`): pantau layar otomatis — setiap kali kamu berhenti menggulir, layar dipotret dan dijawab, lalu berlanjut sampai kamu menekan **Stop auto scan** atau `Esc`. Cocok untuk membaca materi panjang atau e-book
+- **Ramah penyimpanan:** screenshot **tidak pernah ditulis ke disk** — hanya diproses di memori lalu dilepas, jadi tidak memakan ruang penyimpanan
 - **Tiga mode:** Direct (jawaban singkat), Jelaskan (jawaban + alasan), Terjemah (terjemahan teks di layar)
 - **Jendela nyaman:** bisa digeser dan di-resize, transparan, ukuran font bisa diatur, tombol Salin, auto-sembunyi
 - **System tray:** kontrol penuh tanpa membuka terminal
@@ -49,9 +51,10 @@ Rujukan resmi Google: [penagihan Gemini API](https://ai.google.dev/gemini-api/do
 ### 3. Pakai
 
 - **Tab Tanya AI:** pilih **Mode jawaban** (Direct, Jelaskan, atau Terjemah), lalu klik **Scan layar** (seluruh layar) atau **Scan area** (pilih bagian tertentu). Jawabannya muncul di bawah; tanya lanjutan lewat kolom di bagian bawah.
+- **Auto scan:** klik **Auto scan saat menggulir** (atau `Ctrl+Alt+W`). Buka jendela lain lalu gulir seperti biasa — tiap kali kamu berhenti menggulir, layar dipotret dan jawabannya muncul. Tekan **Stop auto scan** atau `Esc` untuk mengakhiri. Jeda dan batas pindai diatur di Pengaturan → **Pindai otomatis**.
 - **Tab Konversi:** seret file ke kotak, pilih tujuan di **Ubah ke**, hasilnya tersimpan di samping file asli.
 - **Tab Tulis ulang:** tempel teks, pilih **Parafrase** atau **Humanize**, lalu klik **Tulis ulang**.
-- **Tema warna:** Pengaturan (roda gigi di pojok kanan atas) → Tampilan → pilih Matte Black, Putih, Abu-abu, Ungu, atau Biru Tua.
+- **Tema warna:** Pengaturan (roda gigi di pojok kanan atas) → Tampilan → pilih Matte Indigo, Putih, Abu-abu, Ungu, atau Biru Tua.
 - **Panduan** bisa dibuka lagi kapan saja lewat tombol **?** di jendela, menu ikon tray, atau Pengaturan → **Buka panduan**.
 
 ## Converter file (ala iLovePDF, berjalan di komputermu)
@@ -102,6 +105,7 @@ Syarat pembaruan otomatis: program berupa **`FloatingAI.exe` di Windows** (bukan
 | `Ctrl+Alt+S` | Pilih area layar, lalu minta jawaban AI |
 | `Ctrl+Alt+C` | Buka converter file |
 | `Ctrl+Alt+R` | Buka Tulis ulang (teks di clipboard otomatis dimasukkan) |
+| `Ctrl+Alt+W` | Nyalakan / hentikan **auto scan** (pindai layar tiap kali berhenti menggulir) |
 | `Ctrl+Alt+H` | Tampilkan / sembunyikan jendela |
 | `Ctrl+Alt+M` | Ganti mode (Direct → Jelaskan → Terjemah) |
 | `Ctrl+Alt+Q` | Keluar |
@@ -111,6 +115,8 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 ## Privasi dan keamanan
 
 - **Setiap kali kamu menekan hotkey, screenshot (layar utama penuh atau area yang kamu pilih) dikirim ke Google Gemini API.** Pertanyaan lanjutan memakai konteks screenshot yang sama. Jangan gunakan saat ada informasi sensitif di layar (kata sandi, data pribadi, dokumen rahasia).
+- **Screenshot tidak pernah disimpan ke penyimpanan.** Gambar layar hanya ada di memori selama diproses lalu dilepas; tidak ada file gambar sementara di disk. Yang tersimpan di `%APPDATA%\FloatingAI\` hanya `config.json` dan `app.log` (log dibatasi 200 KB × 2 berkas).
+- **Auto scan** memotret layar berulang kali selama sesi aktif (satu permintaan Gemini per pindai). Aktifkan hanya saat kamu memang ingin layar dibaca terus-menerus, dan hentikan dengan **Stop auto scan** atau `Esc`.
 - API key disimpan sebagai **teks biasa** di `%APPDATA%\FloatingAI\config.json`. Jangan membagikan file itu, dan jangan menulis API key langsung di kode.
 - Fitur **Tulis ulang** mengirim teks yang kamu masukkan ke Google Gemini API.
 - Konversi file **lokal** tidak mengirim apa pun ke internet. Konversi **gambar** dan mode **"Pakai AI"** mengirim isi file ke Google Gemini API.
