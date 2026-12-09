@@ -5,6 +5,20 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.18.1] - 2026-12-10
+### Diperbaiki — fitur rapat tidak lagi mengganggu layar
+- **Jendela kecil tidak lagi muncul sendiri** setiap kali layar dipotret. Sebelumnya setiap
+  potret memaksa jendela Floating AI tampil di atas rapat; sekarang panel hanya diperbarui bila
+  memang sedang terbuka.
+- **Mulai otomatis tidak membuka jendela** (merekam tetap berjalan di latar). Menekan tombol
+  **Mulai rekam** atau menu tray tetap menampilkan panel seperti biasa.
+- **Visibilitas dipulihkan dengan benar:** bila jendela sedang tersembunyi, potret tidak
+  memunculkannya; bila sedang terbuka, jendela dikembalikan setelah potret selesai.
+- Saat rangkuman selesai dalam keadaan jendela tersembunyi, muncul **notifikasi tray**
+  "Catatan rapat tersimpan." — sebelumnya tidak ada kabar sama sekali.
+### Catatan
+- Semua unit test tetap lulus (**129 test**).
+
 ## [3.18.0] - 2026-12-10
 ### Ditambahkan — Rapat (Google Meet / Zoom) menjadi catatan
 - **Tab baru "Rapat".** Selama jendela Meet/Zoom/Teams terdeteksi, layar dipotret berkala dan AI

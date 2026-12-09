@@ -53,7 +53,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.18.0"
+__version__ = "3.18.1"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -4490,15 +4490,14 @@ class App:
         elif kind == "meeting_line":
             baru = self.meeting.add(ev[1]) if self.meeting else 0
             self.add_tokens(ev[2] if len(ev) > 2 else None)
-            if self.overlay.view != "meeting":
-                self.overlay.show()
-                self.overlay.show_view("meeting")
-            self.overlay.meeting.append(ev[1], baru)
+            self.overlay.meeting.append(ev[1], baru)   # perbarui panel tanpa merebut layar
         elif kind == "meeting_error":
             self.overlay.meeting.set_status(ev[1], RED)
         elif kind == "meeting_done":
             self.overlay.meeting.finish(bool(ev[1]), ev[2],
                                         ev[3] if len(ev) > 3 else None)
+            if not self.overlay.is_visible():
+                self._notify("Catatan rapat tersimpan." if ev[1] else str(ev[2])[:200])
         elif kind == "followup_delta":
             self.overlay.append_stream(ev[1])
         elif kind == "chat_answer":
@@ -4965,21 +4964,23 @@ class App:
         else:
             self.start_meeting()
 
-    def start_meeting(self):
+    def start_meeting(self, show_ui: bool = True):
         if self.meeting_running:
             return
         if not self.cfg.api_key():
-            self.overlay.show()
-            self.overlay.show_view("meeting")
+            if show_ui:
+                self.overlay.show()
+                self.overlay.show_view("meeting")
             self.overlay.meeting.set_status("API key belum diisi. Buka Pengaturan.", RED)
             return
         self.meeting = meeting.Session(time.time())
         self.meeting_running = True
         self.meeting_busy = False
         self._meeting_idle = 0.0
-        self.overlay.show()
-        self.overlay.show_view("meeting")
         self.overlay.meeting.begin()
+        if show_ui:                      # mulai otomatis tidak boleh merebut layar pengguna
+            self.overlay.show()
+            self.overlay.show_view("meeting")
         self._meeting_tick()
         try:
             self.tray.update_menu()
@@ -5044,20 +5045,24 @@ class App:
         if self.meeting_busy or not self.meeting_running:
             return
         self.meeting_busy = True
+        tampil = self.overlay.is_visible()      # jangan mengubah tampilan kalau memang tersembunyi
         try:
-            if not getattr(self.overlay, "no_capture", False):
+            if tampil and not getattr(self.overlay, "no_capture", False):
                 self.overlay.hide(persist=False)
                 self.root.update()
                 time.sleep(0.05)
             raw = grab_screen()
             img = prepare_image(self._apply_privacy_mask(raw))
             raw.close()
-            self.overlay.show()
         except Exception as e:  # noqa: BLE001
             self.meeting_busy = False
             log.exception("Rapat: potret layar gagal")
             self.overlay.meeting.set_status(f"Gagal memotret layar: {e}", RED)
+            if tampil:
+                self.overlay.show()
             return
+        if tampil:
+            self.overlay.show()
         threading.Thread(target=self._meeting_worker, args=(img,), daemon=True).start()
 
     def _meeting_worker(self, img):
@@ -5100,7 +5105,7 @@ class App:
                 win = context_detect.get_active_window()
                 kws = meeting.keywords_from(self.cfg["meeting_keywords"])
                 if meeting.is_meeting(win, kws) and not context_detect.is_self_window(win):
-                    self.start_meeting()
+                    self.start_meeting(show_ui=False)
         except Exception:  # noqa: BLE001
             log.exception("Pemantau rapat gagal")
         if not self.quitting:
