@@ -233,7 +233,8 @@ class Client:
             self.usage_total[k] += int(resp.usage.get(k, 0) or 0)
 
     # ---------- jawaban bertahap (streaming) ----------
-    def generate_stream(self, model: str, contents: list, on_delta=None) -> Response:
+    def generate_stream(self, model: str, contents: list, on_delta=None,
+                        cancel_event=None) -> Response:
         """Minta jawaban bertahap; on_delta(potongan) dipanggil tiap potongan teks tiba.
 
         Memakai endpoint SSE (streamGenerateContent?alt=sse). Kalau server tidak mendukung
@@ -242,10 +243,12 @@ class Client:
         body = {"contents": contents, "generationConfig": self._generation_config()}
         data = json.dumps(body).encode("utf-8")
         path = self.PREFIX + f"/{_model_path(model)}:streamGenerateContent?alt=sse"
-        text, usage, finish = [], {}, None
+        text, usage, finish, cancelled = [], {}, None, False
         with self._lock:                    # satu koneksi dipakai bergantian antar-thread
             resp = None
             for attempt in range(3):
+                if cancel_event is not None and cancel_event.is_set():
+                    return Response("", {"prompt": 0, "completion": 0, "total": 0}, model, "CANCELLED")
                 try:
                     conn = self._connection()
                     conn.request("POST", path, body=data, headers=self._headers(data))
@@ -265,6 +268,9 @@ class Client:
                 raise self._error_from(resp.status, raw)
             try:
                 while True:
+                    if cancel_event is not None and cancel_event.is_set():
+                        cancelled = True
+                        break
                     line = resp.readline()
                     if not line:            # koneksi selesai
                         break
@@ -292,12 +298,15 @@ class Client:
                     if chunk.get("usageMetadata"):
                         usage = chunk["usageMetadata"]
             finally:
-                try:
-                    resp.read()             # habiskan sisa body agar koneksi bisa dipakai ulang
-                except Exception:  # noqa: BLE001
-                    self.close()
+                if cancelled:
+                    self.close()            # tutup soket supaya stream berhenti langsung
+                else:
+                    try:
+                        resp.read()         # habiskan sisa body agar koneksi bisa dipakai ulang
+                    except Exception:  # noqa: BLE001
+                        self.close()
         out = "".join(text)
-        if not out:                         # server menolak SSE -> pakai cara biasa
+        if not out and not cancelled:       # server menolak SSE -> pakai cara biasa
             return self._generate(model, contents)
         u = usage or {}
         used = {"prompt": u.get("promptTokenCount") or 0,
@@ -305,7 +314,7 @@ class Client:
                 "total": u.get("totalTokenCount") or 0}
         if not used["total"]:
             used["total"] = used["prompt"] + used["completion"]
-        r = Response(out, used, model, finish)
+        r = Response(out, used, model, "CANCELLED" if cancelled else finish)
         self._count(r)
         return r
 
@@ -385,11 +394,11 @@ class Chat:
         user = self._user(message)
         return self._after(user, self._client._generate(self._model, self.history + [user]))
 
-    def send_message_stream(self, message, on_delta=None) -> Response:
+    def send_message_stream(self, message, on_delta=None, cancel_event=None) -> Response:
         """Seperti send_message, tetapi jawaban dikirim bertahap lewat on_delta()."""
         user = self._user(message)
         return self._after(user, self._client.generate_stream(
-            self._model, self.history + [user], on_delta))
+            self._model, self.history + [user], on_delta, cancel_event=cancel_event))
 
     # ---------- bantu ----------
     @staticmethod

@@ -65,9 +65,9 @@ def _make(key, name, scheme, bg, surface, field, border, fg, muted, accent, on_a
 
 
 THEMES = {p.key: p for p in (
-    _make("matte", "Matte Indigo", "dark",
-          bg="#101114", surface="#1a1c22", field="#0b0c0f", border="#2a2d36",
-          fg="#eceef3", muted="#9aa0ae", accent="#818cf8", on_accent="#101114",
+    _make("matte", "Obsidian Glass", "dark",
+          bg="#0c0e14", surface="#161a24", field="#080a0f", border="#283144",
+          fg="#f1f5f9", muted="#94a3b8", accent="#8b95ff", on_accent="#0a0c14",
           green="#4ade80", amber="#fbbf24", red="#f87171"),
     _make("putih", "Putih", "light",
           bg="#f7f7f9", surface="#e9e9ee", field="#ffffff", border="#cfcfd8",

@@ -12,7 +12,7 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 
 - **Hotkey global** (bawaan `Ctrl+Alt+A`) → screenshot → jawaban AI di jendela melayang
 - **Tampilan modern dan mudah dipakai:** empat tab yang jelas (**Tanya**, **Chat**, **Konversi**, **Tulis ulang**), tombol Scan yang besar, dan mode jawaban berupa tombol pilihan
-- **Lima tema warna:** Matte Indigo (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua; ganti kapan saja di Pengaturan tanpa restart
+- **Lima tema warna:** Obsidian Glass (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua; ganti kapan saja di Pengaturan tanpa restart. Di Windows 11 tampilannya memakai efek kaca (sudut membulat, title bar gelap, latar semi-transparan)
 - **Panduan untuk pengguna baru** yang muncul saat pertama kali dibuka, termasuk cara memasang API key
 - **Converter file (seret & lepas) ala iLovePDF:** ke Markdown, ke PDF, gabung PDF, PDF → gambar/teks/Word, pisah, ambil halaman, putar, dan kompres PDF, tanpa perlu membuka website
 - **Tulis ulang teks:** mode **Parafrase** dan **Humanize** (membuat tulisan terdengar lebih natural), dengan pilihan gaya dan bahasa hasil
@@ -24,6 +24,8 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 - **Smart Context** — jawaban menyesuaikan aplikasi aktif: perbaikan kode siap salin di VS Code, rumus siap tempel di Excel, draf balasan sopan di email/chat, rangkuman materi saat menonton video
 - **Referensi folder lokal** — tunjuk satu folder materi kuliah; jawaban Chat & Scan layar bisa merujuk dokumenmu sendiri (PDF/DOCX/PPTX/XLSX/CSV/MD/TXT) dengan menyebut nama filenya, tanpa mengunggah apa pun saat mengindeks
 - **Jawaban muncul bertahap** (streaming) — tidak ada lagi layar kosong menunggu, teks langsung mengalir
+- **Tombol Stop** untuk menghentikan jawaban AI kapan saja, dan jawaban dirender rapi (tebal, kode, daftar)
+- **Chat serba bisa:** lampirkan potongan layar (tanpa simpan ke disk), tempel gambar `Ctrl+V`, hapus lampiran satu per satu, dan simpan transkrip percakapan jadi `.md`
 - **Riwayat jawaban tersimpan & bisa dicari** — semua jawaban lama bisa dibuka lagi setelah program ditutup, lalu disalin atau disimpan sebagai `.md`
 - **Tombol "Catat"** — ubah satu jawaban menjadi catatan belajar rapi (poin kunci, istilah penting, "Ingat") dan simpan otomatis sebagai file
 - **Tab Chat dengan lampiran file** (baru, terpisah dari scan layar): tanya apa saja sambil melampirkan gambar, PDF, Word, PowerPoint, Excel, CSV, JSON, atau teks — bisa seret & lepas, dan percakapannya bersambung (AI ingat pesan sebelumnya)
@@ -70,7 +72,7 @@ Rujukan resmi Google: [penagihan Gemini API](https://ai.google.dev/gemini-api/do
 - **Referensi lokal:** Pengaturan → **Referensi Lokal** → **Pilih folder…** (indeks dibuat otomatis, hanya file baru/berubah yang dibaca ulang). Di tab **Tanya** tersedia toggle cepat **Pakai referensi lokal**.
 - **Tab Konversi:** seret file ke kotak, pilih tujuan di **Ubah ke**, hasilnya tersimpan di samping file asli.
 - **Tab Tulis ulang:** tempel teks, pilih **Parafrase** atau **Humanize**, lalu klik **Tulis ulang**.
-- **Tema warna:** Pengaturan (roda gigi di pojok kanan atas) → Tampilan → pilih Matte Indigo, Putih, Abu-abu, Ungu, atau Biru Tua.
+- **Tema warna:** Pengaturan (roda gigi di pojok kanan atas) → Tampilan → pilih Obsidian Glass, Putih, Abu-abu, Ungu, atau Biru Tua. Di tab yang sama ada **Efek kaca** (blur/acrylic) yang bisa dimatikan bila terasa berat.
 - **Panduan** bisa dibuka lagi kapan saja lewat tombol **?** di jendela, menu ikon tray, atau Pengaturan → **Buka panduan**.
 
 ## Converter file (ala iLovePDF, berjalan di komputermu)

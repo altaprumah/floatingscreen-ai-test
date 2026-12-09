@@ -5,6 +5,8 @@ Semua komponen menggambar diri di Canvas memakai warna tema aktif (theme.cur) pa
 tampilannya mengikuti tema. Ukuran memakai px() agar ikut skala layar (DPI).
 """
 
+import ctypes
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
 
@@ -32,6 +34,20 @@ def px(n: float) -> int:
 
 def icon(kind, color: str, size: int):
     return _icon_fn(kind, color, size) if (_icon_fn and kind) else None
+
+
+def _round_popup(win):
+    """Aktifkan sudut membulat + mode gelap Windows 11 pada popup tanpa dekorasi."""
+    if sys.platform != "win32":
+        return
+    try:
+        win.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+        dwm = ctypes.windll.dwmapi
+        dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(ctypes.c_int(2)), 4)
+        dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1 if theme.cur.scheme == "dark" else 0)), 4)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def round_rect(c: tk.Canvas, x1, y1, x2, y2, r, **kw):
@@ -69,25 +85,26 @@ class Pill(tk.Canvas):
 
     def _colors(self):
         p = theme.cur
-        bg = self["bg"]
         if not self._enabled:
-            return (p.surface if self._kind != "ghost" else None), p.disabled
+            return (p.surface if self._kind != "ghost" else None), p.disabled, (p.border if self._kind == "secondary" else "")
         if self._kind == "primary":
             fill = p.accent_hover if self._hover else p.accent
-            return (theme.blend(fill, "#000000", 0.12) if self._pressed else fill), p.on_accent
+            return (theme.blend(fill, "#000000", 0.12) if self._pressed else fill), p.on_accent, ""
         if self._kind == "ghost":
-            return (p.hover if self._hover else None), (p.fg if self._hover else p.muted)
+            return (p.hover if self._hover else None), (p.fg if self._hover else p.muted), ""
         fill = p.hover if self._hover else p.surface
-        return (theme.blend(fill, p.bg, 0.25) if self._pressed else fill), p.fg
+        border = p.accent if self._hover else p.border
+        return (theme.blend(fill, p.bg, 0.25) if self._pressed else fill), p.fg, border
 
     def _draw(self):
         self.delete("all")
         w, h = self.winfo_width(), self.winfo_height()
         if w < 4 or h < 4:
             w, h = int(self["width"]), int(self["height"])
-        fill, fg = self._colors()
+        fill, fg, outline = self._colors()
         if fill:
-            round_rect(self, 1, 1, w - 1, h - 1, px(self._radius), fill=fill, outline="")
+            round_rect(self, 1, 1, w - 1, h - 1, px(self._radius), fill=fill, outline=outline,
+                       width=1 if outline else 0)
         tw = self._font.measure(self._text)
         gap = px(6) if self._icon_kind and self._text else 0
         x = (w - (self._icon_px + gap + tw)) / 2
@@ -209,7 +226,7 @@ class Segmented(tk.Canvas):
         W, H = self.winfo_width(), self.winfo_height()
         if W < 4 or H < 4:
             W, H = int(self["width"]), int(self["height"])
-        round_rect(self, 0, 0, W, H, H / 2, fill=p.surface, outline="")
+        round_rect(self, 1, 1, W - 1, H - 1, (H - 2) / 2, fill=p.surface, outline=p.border, width=1)
         n, ins = len(self.options), self._inset
         seg = (W - 2 * ins) / n
         for i, (key, label) in enumerate(self.options):
@@ -366,6 +383,7 @@ class Select(tk.Canvas):
         top.attributes("-topmost", True)
         top.geometry(f"{w}x{view_h}+{x}+{y}")
         top.configure(bg=p.border)
+        _round_popup(top)
         self._popup = top
         inner = tk.Frame(top, bg=p.surface)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
@@ -445,3 +463,134 @@ class ThemeSwatch(tk.Canvas):
         self.create_text(px(10), h - px(14), text=p.name, fill=p.fg, font=self._font, anchor="w")
         if self.selected:
             self.create_text(w - px(12), px(32), text="✓", fill=p.accent, font=self._font)
+
+
+class Check(tk.Frame):
+    """Sakelar toggle modern bertema sebagai pengganti tk.Checkbutton standar."""
+
+    def __init__(self, parent, text: str, variable: tk.BooleanVar = None, command=None,
+                 size: int = 9, fg=None, bg=None, wraplength: int = 0):
+        p = theme.cur
+        bg_ = bg or parent["bg"]
+        super().__init__(parent, bg=bg_, cursor="hand2")
+        self.var = variable if variable is not None else tk.BooleanVar(value=False)
+        self._command = command
+        self._fg = fg or p.fg
+        self._hover = False
+        sw_w, sw_h = px(32), px(18)
+        self.sw = tk.Canvas(self, width=sw_w, height=sw_h, bg=bg_, highlightthickness=0, bd=0,
+                            cursor="hand2")
+        self.sw.pack(side="left", pady=px(2))
+        kw = {"wraplength": px(wraplength)} if wraplength else {}
+        self.lbl = tk.Label(self, text=text, bg=bg_, fg=self._fg, font=(FONT, size),
+                            anchor="w", justify="left", cursor="hand2", **kw)
+        self.lbl.pack(side="left", fill="x", expand=True, padx=(px(8), 0))
+        self._trace = self.var.trace_add("write", lambda *_: self._draw())
+        for w in (self, self.sw, self.lbl):
+            w.bind("<Enter>", lambda _e: self._set_hover(True))
+            w.bind("<Leave>", lambda _e: self._set_hover(False))
+            w.bind("<ButtonRelease-1>", self._toggle)
+        self.bind("<Destroy>", self._cleanup, add="+")
+        self._draw()
+
+    def _cleanup(self, _e=None):
+        try:
+            self.var.trace_remove("write", self._trace)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _set_hover(self, flag: bool):
+        self._hover = flag
+        self._draw()
+
+    def _toggle(self, _e=None):
+        self.var.set(not bool(self.var.get()))
+        if self._command:
+            self._command()
+
+    def _draw(self):
+        if not self.sw.winfo_exists():
+            return
+        self.sw.delete("all")
+        p = theme.cur
+        on = bool(self.var.get())
+        w, h = int(self.sw["width"]), int(self.sw["height"])
+        track = (p.accent_hover if self._hover else p.accent) if on else (p.hover if self._hover else p.field)
+        outline = "" if on else (p.accent if self._hover else p.border)
+        round_rect(self.sw, 1, 1, w - 1, h - 1, (h - 2) / 2, fill=track, outline=outline,
+                   width=1 if outline else 0)
+        pad = px(3)
+        d = h - 2 * pad
+        x = (w - pad - d) if on else pad
+        knob = p.on_accent if on else (p.fg if self._hover else p.muted)
+        self.sw.create_oval(x, pad, x + d, pad + d, fill=knob, outline="")
+
+
+class Tooltip:
+    """Balon keterangan kaca gelap saat kursor diarahkan ke tombol/ikon."""
+
+    def __init__(self, widget, text, delay: int = 420):
+        self.widget = widget
+        self.text = text
+        self.delay = delay
+        self._job = None
+        self._win = None
+        widget.bind("<Enter>", self._arm, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<ButtonPress>", self._hide, add="+")
+        widget.bind("<Destroy>", self._hide, add="+")
+
+    def _arm(self, _e=None):
+        self._cancel()
+        self._job = self.widget.after(self.delay, self._show)
+
+    def _cancel(self):
+        if self._job:
+            try:
+                self.widget.after_cancel(self._job)
+            except Exception:  # noqa: BLE001
+                pass
+            self._job = None
+
+    def _show(self):
+        self._job = None
+        msg = self.text() if callable(self.text) else self.text
+        if not msg or not self.widget.winfo_exists():
+            return
+        self._destroy_win()
+        p = theme.cur
+        top = tk.Toplevel(self.widget)
+        top.overrideredirect(True)
+        top.attributes("-topmost", True)
+        top.configure(bg=p.border)
+        inner = tk.Frame(top, bg=p.surface, padx=px(9), pady=px(5))
+        inner.pack(padx=1, pady=1)
+        tk.Label(inner, text=msg, bg=p.surface, fg=p.fg, font=(FONT, 8),
+                 justify="left", wraplength=px(260)).pack()
+        top.update_idletasks()
+        w, h = top.winfo_reqwidth(), top.winfo_reqheight()
+        sw, sh = top.winfo_screenwidth(), top.winfo_screenheight()
+        x = self.widget.winfo_rootx() + (self.widget.winfo_width() - w) // 2
+        y = self.widget.winfo_rooty() + self.widget.winfo_height() + px(6)
+        if y + h > sh - px(8):
+            y = self.widget.winfo_rooty() - h - px(6)
+        x = max(px(8), min(x, sw - w - px(8)))
+        top.geometry(f"+{x}+{max(px(8), y)}")
+        _round_popup(top)
+        self._win = top
+
+    def _destroy_win(self):
+        if self._win is not None:
+            try:
+                self._win.destroy()
+            except Exception:  # noqa: BLE001
+                pass
+            self._win = None
+
+    def _hide(self, _e=None):
+        self._cancel()
+        self._destroy_win()
+
+
+def tooltip(widget, text, delay: int = 420) -> Tooltip:
+    return Tooltip(widget, text, delay=delay)

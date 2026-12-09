@@ -134,6 +134,34 @@ def clear(path=None) -> int:
         return n
 
 
+def delete_entry(entry: dict, path=None) -> bool:
+    """Hapus satu entri riwayat yang cocok. Mengembalikan True bila ada yang terhapus."""
+    if not isinstance(entry, dict):
+        return False
+    with _lock:
+        entries = _read(path)
+        target = None
+        for i in range(len(entries) - 1, -1, -1):
+            e = entries[i]
+            if (e.get("ts") == entry.get("ts")
+                    and e.get("kind") == entry.get("kind")
+                    and e.get("question", "") == entry.get("question", "")
+                    and e.get("answer", "") == entry.get("answer", "")):
+                target = i
+                break
+        if target is None:
+            return False
+        del entries[target]
+        if entries:
+            _write(entries, path)
+        else:
+            try:
+                _path(path).unlink(missing_ok=True)
+            except OSError:
+                pass
+        return True
+
+
 def preview(text: str, n: int = ANSWER_PREVIEW) -> str:
     """Satu baris cuplikan untuk daftar riwayat."""
     flat = " ".join((text or "").split())

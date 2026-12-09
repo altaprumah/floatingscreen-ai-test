@@ -5,6 +5,27 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.15.0] - 2026-12-09
+### Diubah — tampilan baru "Obsidian Glass"
+- **Tema bawaan berganti** dari Matte Indigo menjadi **Obsidian Glass**: hitam kebiruan lebih pekat dengan aksen indigo-periwinkle yang lebih lembut. Semua tema tetap lulus uji kontras WCAG (dijaga oleh unit test baru).
+- **Efek kaca (glass/acrylic) di jendela:** sudut membulat, title bar gelap, dan latar semi-transparan di Windows 11; di Windows 10 otomatis memakai *blur-behind* sebagai gantinya. Bisa dimatikan lewat Pengaturan → Tampilan → **Efek kaca**.
+- Jendela sedikit lebih transparan (alpha bawaan 0,94 → 0,90) agar tidak menutupi materi di belakangnya.
+- **Pengaturan kini bertab** — **AI & Model**, **Hotkey**, **Scan**, **Privasi & Ref**, **Tampilan** — jadi tidak lagi berupa satu daftar panjang yang harus digulir.
+- **Tombol bergaris tepi** dan **sakelar toggle modern** menggantikan checkbox abu-abu bawaan Windows; daftar pilihan (dropdown) tampil dengan sudut membulat + mode gelap.
+- **Tooltip** pada tombol dan footer (penjelasan token, status privasi, fungsi tiap tombol) supaya fitur mudah ditemukan tanpa menebak.
+### Ditambahkan
+- **Tombol Stop untuk menghentikan jawaban AI.** Selama jawaban mengalir (tab **Tanya** maupun **Chat**) tombol **Stop** muncul dan langsung memutus permintaan, sehingga tidak perlu menunggu jawaban selesai bila salah tekan atau kuota ingin dihemat.
+- **Jawaban tampil lebih rapi (Markdown):** tebal, kode inline, blok kode, dan daftar kini dirender dengan benar di area jawaban — bukan lagi tanda `**` dan `-` mentah.
+- **Chat: lampirkan potongan layar** langsung dari jendela (tombol **Area**), tanpa menyimpan gambar ke disk.
+- **Chat: tempel gambar dari clipboard** dengan `Ctrl+V`.
+- **Chat: hapus lampiran satu per satu** (klik × pada nama file) sebelum dikirim.
+- **Chat: Simpan transkrip** percakapan sebagai file `.md`.
+- **Riwayat: hapus satu entri** (bukan hanya "hapus semua"), sehingga entri yang salah atau sensitif bisa dibuang tanpa kehilangan seluruh riwayat.
+- **Unit test baru** `tests/test_ui_and_store.py` (kontras semua tema, tema bawaan gelap, hapus satu entri riwayat) — total kini **64 test**.
+### Catatan
+- Efek kaca hanya tersedia di Windows; di sistem lain jendela tetap tampil normal.
+- Semua fitur versi sebelumnya (streaming, riwayat, Catat, privasi, Smart Context, referensi lokal) tetap berjalan seperti biasa.
+
 ## [3.14.0] - 2026-12-09
 ### Ditambahkan
 - **Proteksi Privasi Aktif** (`privacy.py`, tanpa tkinter):

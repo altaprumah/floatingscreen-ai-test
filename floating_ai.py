@@ -50,7 +50,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.14.0"
+__version__ = "3.15.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -108,7 +108,8 @@ DEFAULTS = {
     "rewrite_style": "standar",
     "rewrite_lang": "auto",
     "hotkey_quit": "<ctrl>+<alt>+q",
-    "alpha": 0.94,
+    "alpha": 0.90,
+    "blur_enabled": True,
     "font_size": 11,
     "auto_copy": False,
     "auto_hide_seconds": 0,
@@ -298,6 +299,46 @@ def set_no_capture(win) -> bool:
     except Exception:  # noqa: BLE001
         pass
     return False
+
+
+def _hex_bgr(color: str) -> int:
+    """Ubah '#rrggbb' menjadi integer 0x00BBGGRR untuk Win32 DWM."""
+    c = (color or "#283144").lstrip("#")
+    r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
+def apply_window_glass(win, blur: bool = True, border_hex: str = None) -> None:
+    """Terapkan efek kaca gelap modern Windows 10/11 (sudut membulat, dark bar, blur/acrylic)."""
+    if sys.platform != "win32":
+        return
+    try:
+        win.update_idletasks()
+        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+        dwm = ctypes.windll.dwmapi
+        dark = 1 if theme.cur.scheme == "dark" else 0
+        dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(dark)), 4)
+        dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(ctypes.c_int(2)), 4)       # DWMWCP_ROUND
+        if border_hex or BORDER:
+            dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(ctypes.c_int(_hex_bgr(border_hex or BORDER))), 4)
+        # Windows 11 System Backdrop (3 = Acrylic transient, 1 = None)
+        backdrop = 3 if blur else 1
+        hr = dwm.DwmSetWindowAttribute(hwnd, 38, ctypes.byref(ctypes.c_int(backdrop)), 4)
+        if blur and hr != 0:
+            # Fallback Windows 10: SetWindowCompositionAttribute (ACCENT_ENABLE_BLURBEHIND = 3)
+            class _ACCENT(ctypes.Structure):
+                _fields_ = [("AccentState", ctypes.c_int), ("AccentFlags", ctypes.c_int),
+                            ("GradientColor", ctypes.c_uint32), ("AnimationId", ctypes.c_int)]
+
+            class _WCA(ctypes.Structure):
+                _fields_ = [("Attribute", ctypes.c_int), ("Data", ctypes.POINTER(_ACCENT)),
+                            ("SizeOfData", ctypes.c_size_t)]
+
+            pol = _ACCENT(3, 2, 0xCC140E0C if dark else 0xCCF7F7F9, 0)
+            data = _WCA(19, ctypes.pointer(pol), ctypes.sizeof(pol))
+            ctypes.windll.user32.SetWindowCompositionAttribute(hwnd, ctypes.byref(data))
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def trim_memory():
@@ -1018,9 +1059,7 @@ class ConverterPanel(tk.Frame):
         for key, text, var in (("ai", "Pakai AI (PDF scan / hasil lebih rapi)", self.v_ai),
                                ("autosave", "Simpan otomatis di samping file asli", self.v_save)):
             if key in t.opts:
-                tk.Checkbutton(self.opts, highlightthickness=0, bd=0, text=text, variable=var, bg=BG, fg=FG, selectcolor=FIELD,
-                               activebackground=BG, activeforeground=FG, font=(FONT, 9),
-                               anchor="w").pack(anchor="w")
+                ui.Check(self.opts, text, var, size=9, bg=BG, fg=FG).pack(anchor="w", pady=px(1))
 
     def _render_actions(self):
         t = self.current_tool()
@@ -1049,7 +1088,8 @@ class ConverterPanel(tk.Frame):
         w, h = c.winfo_width(), c.winfo_height()
         if w < 30 or h < 30:
             return
-        c.create_rectangle(3, 3, w - 3, h - 3, outline=self.zone_color, dash=(5, 4), width=2)
+        ui.round_rect(c, 2, 2, w - 2, h - 2, px(12), fill=FIELD, outline=self.zone_color, width=1)
+        c.create_rectangle(px(8), px(8), w - px(8), h - px(8), outline=self.zone_color, dash=(5, 4), width=1)
         c.create_image(w // 2, h // 2 - px(20), image=self.drop_icon)
         hint = ("Seret file ke sini, atau klik untuk memilih" if self.dnd_ok
                 else "Klik untuk memilih file")
@@ -1247,12 +1287,17 @@ class ChatPanel(tk.Frame):
         self._style()
 
         frow = tk.Frame(self, bg=BG)
-        frow.pack(fill="x", padx=px(10), pady=(px(4), 0))
-        self.files_lbl = tk.Label(frow, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w",
-                                  justify="left", wraplength=px(300))
-        self.files_lbl.pack(side="left", fill="x", expand=True)
-        ui.Pill(frow, "Lampirkan", self.pick, kind="secondary", size=8, pady=3, padx=9).pack(
-            side="right")
+        frow.pack(fill="x", padx=px(10), pady=(px(6), 0))
+        self.chips_wrap = tk.Frame(frow, bg=BG)
+        self.chips_wrap.pack(side="left", fill="x", expand=True)
+        self.files_lbl = tk.Label(self.chips_wrap, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w",
+                                  justify="left", wraplength=px(240))
+        b_area = ui.Pill(frow, "+ Area", self.capture_area, kind="ghost", size=8, pady=3, padx=8)
+        b_area.pack(side="right", padx=(px(4), 0))
+        ui.tooltip(b_area, "Pilih area layar dan lampirkan ke chat (tanpa simpan ke disk)")
+        b_pick = ui.Pill(frow, "+ File", self.pick, kind="secondary", size=8, pady=3, padx=9)
+        b_pick.pack(side="right")
+        ui.tooltip(b_pick, "Lampirkan gambar, PDF, Word, Excel, atau teks (atau Ctrl+V gambar)")
 
         box = tk.Frame(self, bg=BG)
         box.pack(fill="x", padx=px(10), pady=(px(4), 0))
@@ -1261,16 +1306,22 @@ class ChatPanel(tk.Frame):
                            highlightcolor=ACCENT, padx=px(8), pady=px(6), font=(FONT, 10))
         self.inp.pack(fill="x")
         self.inp.bind("<Control-Return>", lambda e: (self.send(), "break")[1])
+        self.inp.bind("<Control-v>", self._on_paste)
+        self.inp.bind("<Control-V>", self._on_paste)
         self.inp.bind("<Return>", self._on_return)
 
         brow = tk.Frame(self, bg=BG)
-        brow.pack(fill="x", padx=px(10), pady=(px(4), px(8)))
+        brow.pack(fill="x", padx=px(10), pady=(px(5), px(8)))
         self.btn_send = ui.Pill(brow, "Kirim  ▶", self.send, kind="primary", size=10, pady=7)
         self.btn_send.pack(side="left")
+        self.btn_stop = ui.Pill(brow, "Stop", self.app.cancel_chat, kind="secondary", size=9, pady=6)
+        b_save = ui.Pill(brow, "Simpan", self.save_transcript, kind="ghost", size=9, pady=6, padx=9)
+        b_save.pack(side="left", padx=(px(4), 0))
+        ui.tooltip(b_save, "Simpan transkrip percakapan sebagai file Markdown (.md)")
         ui.Pill(brow, "Bersihkan", self.clear, kind="ghost", size=9, pady=6).pack(
-            side="left", padx=(px(6), 0))
+            side="left", padx=(px(2), 0))
         self.status = tk.Label(brow, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w",
-                               justify="left", wraplength=px(220))
+                               justify="left", wraplength=px(200))
         self.status.pack(side="left", padx=px(8), fill="x", expand=True)
         self.bind("<Configure>", lambda e: self._on_resize(e.width))
 
@@ -1292,11 +1343,13 @@ class ChatPanel(tk.Frame):
         self.text.tag_configure("ai", foreground=FG, font=(FONT, size), spacing3=px(6))
         self.text.tag_configure("sys", foreground=MUTED, font=(FONT, max(8, size - 1)),
                                 spacing3=px(6), lmargin1=px(2))
+        setup_rich_tags(self.text, size)
 
     def _on_resize(self, width):
-        self.files_lbl.config(wraplength=max(120, width - px(120)))
+        if self.files_lbl.winfo_exists():
+            self.files_lbl.config(wraplength=max(120, width - px(160)))
         if self.status.winfo_exists():
-            self.status.config(wraplength=max(120, width - px(230)))
+            self.status.config(wraplength=max(100, width - px(260)))
 
     def _on_return(self, e):
         if e.state & 0x1:            # Shift+Enter = baris baru
@@ -1304,7 +1357,49 @@ class ChatPanel(tk.Frame):
         self.send()
         return "break"
 
+    def _on_paste(self, _e=None):
+        """Tempel gambar dari clipboard (jika ada); teks biasa tetap diproses default."""
+        try:
+            from PIL import ImageGrab
+            clip = ImageGrab.grabclipboard()
+        except Exception:  # noqa: BLE001
+            clip = None
+        if isinstance(clip, Image.Image):
+            self.add_image(clip, time.strftime("clipboard-%H%M%S.png"))
+            return "break"
+        if isinstance(clip, list) and clip:
+            self.add_files(clip)
+            return "break"
+        return None
+
     # ---------- lampiran ----------
+    @staticmethod
+    def _item_name(item) -> str:
+        return item["name"] if isinstance(item, dict) else item.name
+
+    def capture_area(self):
+        self.app.capture_area_for_chat()
+
+    def add_image(self, img: Image.Image, name: str):
+        if len(self.files) >= self.MAX_FILES:
+            self.set_status(f"Maksimal {self.MAX_FILES} lampiran sekali kirim.", AMBER)
+            return
+        cp = img.copy()
+        cp.thumbnail((1600, 1600))
+        self.files.append({"name": name, "image": cp.convert("RGB")})
+        self._refresh_files()
+        self.set_status(f"Gambar {name} siap dikirim.", GREEN)
+
+    def remove_file(self, idx: int):
+        if 0 <= idx < len(self.files):
+            item = self.files.pop(idx)
+            if isinstance(item, dict) and item.get("image"):
+                try:
+                    item["image"].close()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._refresh_files()
+
     def _on_drop(self, e):
         try:
             paths = list(self.tk.splitlist(e.data))
@@ -1332,10 +1427,10 @@ class ChatPanel(tk.Frame):
             if path.suffix.lower() not in cv.SUPPORTED:
                 skipped.append(path.name)
                 continue
-            if path in self.files:
+            if any(not isinstance(f, dict) and f == path for f in self.files):
                 continue
             if len(self.files) >= self.MAX_FILES:
-                self.set_status(f"Maksimal {self.MAX_FILES} file sekali kirim.", AMBER)
+                self.set_status(f"Maksimal {self.MAX_FILES} lampiran sekali kirim.", AMBER)
                 break
             self.files.append(path)
             added += 1
@@ -1346,15 +1441,35 @@ class ChatPanel(tk.Frame):
             self.set_status(f"{added} file siap. Tulis pertanyaan lalu Kirim.", GREEN)
 
     def _refresh_files(self):
+        for w in self.chips_wrap.winfo_children():
+            if w is not self.files_lbl:
+                w.destroy()
         if not self.files:
-            self.files_lbl.config(text="Belum ada lampiran · gambar, PDF, Word, Excel, teks",
-                                  fg=MUTED)
+            self.files_lbl.config(text="Seret file, + File, + Area, atau Ctrl+V gambar", fg=MUTED)
+            self.files_lbl.pack(side="left", fill="x", expand=True)
             return
-        names = ", ".join(p.name for p in self.files[:3])
-        more = f" +{len(self.files) - 3}" if len(self.files) > 3 else ""
-        self.files_lbl.config(text=f"Lampiran: {names}{more}", fg=ACCENT)
+        self.files_lbl.pack_forget()
+        for idx, item in enumerate(self.files):
+            name = self._item_name(item)
+            short = name if len(name) <= 16 else name[:13] + "…"
+            chip = tk.Frame(self.chips_wrap, bg=BAR, highlightthickness=1, highlightbackground=BORDER)
+            chip.pack(side="left", padx=(0, px(4)), pady=px(1))
+            tk.Label(chip, text=short, bg=BAR, fg=FG, font=(FONT, 8), padx=px(6), pady=px(2)).pack(side="left")
+            xbtn = tk.Label(chip, text="×", bg=BAR, fg=MUTED, font=(FONT, 9, "bold"),
+                            padx=px(5), pady=px(1), cursor="hand2")
+            xbtn.pack(side="left")
+            xbtn.bind("<Enter>", lambda _e, b=xbtn: b.config(fg=RED))
+            xbtn.bind("<Leave>", lambda _e, b=xbtn: b.config(fg=MUTED))
+            xbtn.bind("<ButtonRelease-1>", lambda _e, i=idx: self.remove_file(i))
+            ui.tooltip(chip, name)
 
     def clear_files(self):
+        for item in self.files:
+            if isinstance(item, dict) and item.get("image"):
+                try:
+                    item["image"].close()
+                except Exception:  # noqa: BLE001
+                    pass
         self.files = []
         self._refresh_files()
 
@@ -1368,13 +1483,15 @@ class ChatPanel(tk.Frame):
 
     def begin(self, question: str, files):
         self._style()
-        names = ("  [lampiran: " + ", ".join(p.name for p in files) + "]") if files else ""
+        names = ("  [lampiran: " + ", ".join(self._item_name(p) for p in files) + "]") if files else ""
         self.append("me", question + names)
         self.btn_send.config(state="disabled")
+        if not self.btn_stop.winfo_manager():
+            self.btn_stop.pack(side="left", padx=(px(6), 0), after=self.btn_send)
         self.set_status("Menjawab…", AMBER)
         # siapkan tempat jawaban yang akan diisi bertahap
         self.text.configure(state="normal")
-        self.text.insert("end", "AI: ", "ai")
+        self.text.insert("end", "AI: ", "me")
         self._stream_start = self.text.index("end-1c")
         self._streaming = True
         self.text.configure(state="disabled")
@@ -1391,16 +1508,25 @@ class ChatPanel(tk.Frame):
         self.text.configure(state="disabled")
         self.text.see("end")
 
-    def show_answer(self, text: str, ok: bool, elapsed: float, usage=None):
+    def show_answer(self, text: str, ok: bool, elapsed: float, usage=None, raw: str = None,
+                    cancelled: bool = False):
         self.btn_send.config(state="normal")
+        if self.btn_stop.winfo_manager():
+            self.btn_stop.pack_forget()
         self.text.configure(state="normal")
         if getattr(self, "_streaming", False) and getattr(self, "_stream_start", None):
             self.text.delete(self._stream_start, "end")   # ganti teks mentah dengan versi rapi
         self._streaming = False
-        self.text.insert("end", (text or "") + "\n\n", "ai" if ok else "sys")
+        if ok:
+            render_rich(self.text, raw or text or "", base_tag="ai", clear=False)
+            self.text.insert("end", "\n", "ai")
+        else:
+            self.text.insert("end", (text or "") + "\n\n", "sys")
         self.text.configure(state="disabled")
         self.text.see("end")
-        if ok:
+        if cancelled:
+            self.set_status("Dihentikan.", AMBER)
+        elif ok:
             n = int((usage or {}).get("total") or 0)
             tok = f" · {ai.fmt_tokens(n)} token" if n else ""
             self.set_status(f"Selesai · {elapsed:.1f} dtk{tok}", GREEN)
@@ -1411,8 +1537,7 @@ class ChatPanel(tk.Frame):
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
         self.text.configure(state="disabled")
-        self.files = []
-        self._refresh_files()
+        self.clear_files()
         self.app.reset_chat()
         self._welcome()
         self.set_status("Percakapan baru.", MUTED)
@@ -1421,11 +1546,31 @@ class ChatPanel(tk.Frame):
         self.text.configure(state="normal")
         self.text.insert("end", "Mode Chat\n", "me")
         self.text.insert("end",
-                         "Tanya apa saja, dan lampirkan file bila perlu (gambar, PDF, Word, "
-                         "PowerPoint, Excel, CSV, JSON, teks). Isi dokumen dibaca di komputermu "
-                         "lalu dikirim sebagai teks; gambar & PDF dikirim apa adanya.\n"
+                         "Tanya apa saja dengan lampiran gambar, PDF, Word, PowerPoint, Excel, "
+                         "CSV, JSON, atau teks. Gunakan + File, + Area, seret file, atau Ctrl+V gambar.\n"
                          "Enter = kirim · Shift+Enter = baris baru.\n\n", "sys")
         self.text.configure(state="disabled")
+
+    def save_transcript(self):
+        content = self.transcript().strip()
+        if not content:
+            self.set_status("Belum ada percakapan untuk disimpan.", AMBER)
+            return
+        top = self.winfo_toplevel()
+        top.attributes("-topmost", False)
+        try:
+            target = filedialog.asksaveasfilename(
+                parent=top, title="Simpan transkrip chat", defaultextension=".md",
+                initialfile=time.strftime("chat-%Y%m%d-%H%M") + ".md",
+                filetypes=[("Markdown", "*.md"), ("Semua file", "*.*")])
+            if target:
+                Path(target).write_text(content + "\n", encoding="utf-8")
+                self.set_status(f"Tersimpan: {Path(target).name} ✓", GREEN)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Gagal menyimpan transkrip chat")
+            self.set_status(f"Gagal menyimpan: {e}", RED)
+        finally:
+            top.attributes("-topmost", True)
 
     def set_status(self, msg: str, color=None):
         self.status.config(text=msg, fg=color or MUTED)
@@ -1441,7 +1586,10 @@ class ChatPanel(tk.Frame):
             self.set_status("Tulis pertanyaan atau lampirkan file dulu.", AMBER)
             return
         self.inp.delete("1.0", "end")
-        self.app.send_chat(text or "Tolong jelaskan isi lampiran ini.", list(self.files))
+        items = list(self.files)
+        self.files = []
+        self._refresh_files()
+        self.app.send_chat(text or "Tolong jelaskan isi lampiran ini.", items)
 
 
 # ============================== TULIS ULANG ==============================
@@ -1641,6 +1789,63 @@ def setup_note_tags(w, size: int = 10):
     w.tag_configure("p", spacing3=px(3))
 
 
+def setup_rich_tags(w, size: int = 10):
+    """Tag tampilan Markdown ringan (heading, tebal, kode inline, blok kode, butir)."""
+    w.tag_configure("rh", foreground=ACCENT, font=(FONT, size + 1, "bold"), spacing1=px(6), spacing3=px(2))
+    w.tag_configure("rb", font=(FONT, size, "bold"))
+    w.tag_configure("rc", font=("Consolas", max(9, size - 1)), background=BAR, foreground=ACCENT)
+    w.tag_configure("rcode", font=("Consolas", max(9, size - 1)), background=BAR, foreground=FG,
+                    lmargin1=px(10), lmargin2=px(10), rmargin=px(10), spacing1=px(2), spacing3=px(2))
+    w.tag_configure("rli", lmargin1=px(8), lmargin2=px(20), spacing3=px(2))
+
+
+def _insert_inline(w, text: str, base_tag: str):
+    """Sisipkan satu baris dengan sorotan **tebal** dan `kode`."""
+    pos = 0
+    for m in re.finditer(r"(\*\*[^*]+\*\*|`[^`]+`)", text):
+        if m.start() > pos:
+            w.insert("end", text[pos:m.start()], base_tag)
+        tok = m.group(0)
+        if tok.startswith("**"):
+            w.insert("end", tok[2:-2], (base_tag, "rb") if base_tag else "rb")
+        else:
+            w.insert("end", tok[1:-1], "rc")
+        pos = m.end()
+    if pos < len(text):
+        w.insert("end", text[pos:], base_tag)
+
+
+def render_rich(w, md: str, base_tag: str = "a", clear: bool = True):
+    """Render Markdown ringan (heading, blok kode ```...```, butir, **tebal**, `kode`) ke widget Text."""
+    if clear:
+        w.delete("1.0", "end")
+    lines = (md or "").splitlines()
+    in_code = False
+    for i, raw in enumerate(lines):
+        s = raw.rstrip()
+        if s.lstrip().startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            w.insert("end", raw + "\n", "rcode")
+            continue
+        m_h = re.match(r"^\s{0,3}#{1,6}\s+(.*)$", s)
+        if m_h:
+            _insert_inline(w, m_h.group(1).strip(), "rh")
+            w.insert("end", "\n", "rh")
+            continue
+        m_li = re.match(r"^(\s*)[*-]\s+(.*)$", s)
+        if m_li:
+            indent = "  " * (len(m_li.group(1)) // 2)
+            w.insert("end", f"{indent}• ", (base_tag, "rli") if base_tag else "rli")
+            _insert_inline(w, m_li.group(2), base_tag)
+            w.insert("end", "\n", (base_tag, "rli") if base_tag else "rli")
+            continue
+        _insert_inline(w, s, base_tag)
+        if i < len(lines) - 1:
+            w.insert("end", "\n", base_tag)
+
+
 def render_notes(w, md: str):
     """Tampilkan Markdown sederhana (judul ###, butir -, **tebal**) ke widget Text."""
     for line in md.splitlines():
@@ -1666,6 +1871,7 @@ def _dialog(app: "App", title: str, w_px: int, h_px: int):
     sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
     W, H = px(w_px), min(px(h_px), int(sh * 0.85))
     win.geometry(f"{W}x{H}+{(sw - W) // 2}+{max(0, (sh - H) // 3)}")
+    apply_window_glass(win, blur=False, border_hex=BORDER)
     return win
 
 
@@ -1841,15 +2047,16 @@ class OnboardingDialog:
     # ---------- halaman ----------
     def _page_welcome(self):
         self._h("Selamat datang di Floating AI")
-        self._p("Asisten AI yang melayang di layarmu. Tekan hotkey, dan hasilnya muncul di jendela kecil "
-                "tanpa berpindah aplikasi.", MUTED)
-        self._card("scan", "Tanya AI", "Scan seluruh layar atau area tertentu, lalu dapatkan jawaban, "
-                                       "penjelasan, atau terjemahan.")
-        self._card("convert", "Konversi file", "Seret PDF, Word, PowerPoint, Excel, atau gambar. Ubah ke "
-                                               "Markdown, PDF, gambar, dan lainnya.")
-        self._card("rewrite", "Tulis ulang", "Parafrase atau humanize tulisanmu dengan gaya yang kamu pilih.")
+        self._p("Asisten AI berkaca transparan yang melayang di layarmu. Tekan hotkey, dan hasilnya "
+                "muncul tanpa berpindah aplikasi.", MUTED)
+        self._card("scan", "Tanya AI & Auto Scan", "Scan seluruh layar, pilih area, atau aktifkan Auto "
+                   "Scan realtime. Jawaban menyesuaikan aplikasi yang sedang kamu buka.")
+        self._card("chat", "Tab Chat & Referensi Lokal", "Diskusi sambil melampirkan file/screenshot, "
+                   "atau sambungkan ke folder catatan/PDF lokal milikmu.")
+        self._card("convert", "Konversi & Tulis Ulang", "Ubah PDF/Word/gambar secara lokal ala iLovePDF, "
+                   "dan parafrase atau humanize tulisan dengan proteksi privasi.")
         self._p("Program berjalan di system tray (ikon dekat jam). Klik ikonnya untuk menampilkan atau "
-                "menyembunyikan jendela.", MUTED, 9, pady=(px(12), 0))
+                "menyembunyikan jendela.", MUTED, 9, pady=(px(10), 0))
 
     def _page_key(self):
         self._h("Siapkan API key Gemini")
@@ -1871,9 +2078,9 @@ class OnboardingDialog:
         ui.Pill(row, "Tes koneksi", self._test, kind="secondary", size=9, pady=7).pack(side="left", padx=(px(6), 0))
         row2 = tk.Frame(self.body, bg=BG)
         row2.pack(fill="x", pady=(px(4), 0))
-        tk.Checkbutton(row2, highlightthickness=0, bd=0, text="Tampilkan API key", variable=self.v_show, bg=BG, fg=FG, selectcolor=FIELD,
-                       activebackground=BG, activeforeground=FG, font=(FONT, 9),
-                       command=lambda: self.e_key.config(show="" if self.v_show.get() else "•")).pack(side="left")
+        ui.Check(row2, "Tampilkan API key", self.v_show,
+                 command=lambda: self.e_key.config(show="" if self.v_show.get() else "•"),
+                 size=9, bg=BG, fg=FG).pack(side="left")
         self.test_lbl = tk.Label(row2, text="", bg=BG, fg=MUTED, font=(FONT, 9), anchor="w", justify="left",
                                  wraplength=px(300))
         self.test_lbl.pack(side="left", padx=px(10))
@@ -1892,17 +2099,17 @@ class OnboardingDialog:
         self._h("Cara memakainya")
         self._card("scan", "Tab Tanya AI", "Pilih Mode jawaban (Direct, Jelaskan, atau Terjemah), lalu klik "
                                            "Scan layar atau Scan area. Tanya lanjutan lewat kolom di bawah jawaban.")
-        self._card("convert", "Tab Konversi", "Seret file ke kotak, pilih tujuan di \"Ubah ke\". Hasil tersimpan "
-                                              "di samping file aslinya.")
-        self._card("rewrite", "Tab Tulis ulang", "Tempel teks, pilih Parafrase atau Humanize, lalu klik "
-                                                 "Tulis ulang.")
+        self._card("chat", "Tab Chat", "Tanya apa saja sambil melampirkan file, + Area layar, atau Ctrl+V gambar.")
+        self._card("convert", "Tab Konversi & Tulis ulang", "Seret file ke kotak Konversi, atau tempel teks untuk "
+                                                            "Parafrase/Humanize dengan sensor data sensitif otomatis.")
         tk.Label(self.body, text="Hotkey (bisa diubah di Pengaturan)", bg=BG, fg=MUTED, font=(FONT, 8),
                  anchor="w").pack(fill="x", pady=(px(10), px(2)))
         grid = tk.Frame(self.body, bg=BG)
         grid.pack(fill="x")
-        rows = (("Scan layar", "hotkey_ask"), ("Scan area", "hotkey_area"), ("Buka konversi", "hotkey_convert"),
-                ("Buka tulis ulang", "hotkey_rewrite"), ("Tampil / sembunyi", "hotkey_toggle"),
-                ("Ganti mode", "hotkey_mode"), ("Keluar", "hotkey_quit"))
+        rows = (("Scan layar", "hotkey_ask"), ("Scan area", "hotkey_area"),
+                ("Auto scan", "hotkey_autoscan"), ("Buka chat", "hotkey_chat"),
+                ("Buka konversi", "hotkey_convert"), ("Buka tulis ulang", "hotkey_rewrite"),
+                ("Tampil / sembunyi", "hotkey_toggle"), ("Ganti mode", "hotkey_mode"))
         for i, (label, key) in enumerate(rows):
             r, col = i % 4, i // 4
             tk.Label(grid, text=label, bg=BG, fg=FG, font=(FONT, 9), anchor="w", width=17).grid(
@@ -1965,7 +2172,8 @@ class OnboardingDialog:
             self.set_test(False, "Tempel API key dulu.")
             return
         self.set_test(None, "Menguji…")
-        start_connection_test(key, self.app.cfg["model"])
+        start_connection_test({"api_key": key, "tier": self.app.cfg["tier"],
+                               "model": self.app.cfg["model"]})
 
     def set_test(self, ok, msg: str):
         if self.test_lbl is None or not self.test_lbl.winfo_exists():
@@ -2003,11 +2211,14 @@ class Overlay:
         self._fade_job = self._dots_job = self._hide_job = self._copy_job = None
         self._processing = False
         self.answer = ""
+        self.raw_answer = ""
         self.answer_ready = False
         self.view = "ai"
+        self._glass_applied = False
         self._build()
         self._place()
         self.no_capture = set_no_capture(self.win)   # True = tidak ikut ter-screenshot
+        apply_window_glass(self.win, blur=bool(app.cfg["blur_enabled"]), border_hex=BORDER)
         self.set_text(self.ready_text())
         self.set_status("Siap", MUTED)
         self.update_mode()
@@ -2021,47 +2232,56 @@ class Overlay:
         inner = tk.Frame(self.win, bg=BG)
         inner.pack(fill="both", expand=True, padx=1, pady=1)
 
-        # --- header: nama program + tombol bantuan / pengaturan / tutup ---
+        # --- header: nama program + badge konteks + tombol bantuan / riwayat / pengaturan / tutup ---
         header = tk.Frame(inner, bg=BAR)
         header.pack(fill="x")
-        d = px(10)
+        d = px(9)
         self.dot = tk.Canvas(header, width=d, height=d, bg=BAR, highlightthickness=0)
         self.dot.pack(side="left", padx=(px(12), px(8)))
         self.dot_item = self.dot.create_oval(1, 1, d - 1, d - 1, fill=GREEN, outline="")
         title = tk.Label(header, text="Floating AI", bg=BAR, fg=FG, font=(FONT, 11, "bold"))
-        title.pack(side="left", pady=px(8))
-        for text, ic, cmd in (("", "close", self.hide), ("", "gear", self.app.open_settings),
-                              ("", "history", self.app.show_history),
-                              ("?", None, self.app.show_onboarding)):
-            ui.Pill(header, text, cmd, kind="ghost", icon_kind=ic, size=11 if text else 10, padx=10, pady=5,
-                    radius=8).pack(side="right", padx=(0, px(4)), pady=px(4))
-        for w in (header, title, self.dot):
+        title.pack(side="left", pady=px(7))
+        self.ctx_badge = tk.Label(header, text="", bg=BAR, fg=ACCENT, font=(FONT, 8, "bold"))
+        for text, ic, cmd, tip in (
+            ("", "close", self.hide, "Sembunyikan jendela"),
+            ("", "gear", self.app.open_settings, "Pengaturan"),
+            ("", "history", self.app.show_history, "Riwayat jawaban & Catat"),
+            ("?", None, self.app.show_onboarding, "Panduan penggunaan"),
+        ):
+            b = ui.Pill(header, text, cmd, kind="ghost", icon_kind=ic, size=11 if text else 10,
+                        padx=9, pady=4, radius=8)
+            b.pack(side="right", padx=(0, px(3)), pady=px(4))
+            ui.tooltip(b, tip)
+        for w in (header, title, self.dot, self.ctx_badge):
             w.bind("<Button-1>", self._start_drag)
             w.bind("<B1-Motion>", self._on_drag)
             w.bind("<ButtonRelease-1>", lambda e: self.persist())
 
-        # --- navigasi: tiga tab yang jelas terlihat sebagai tombol ---
+        # --- navigasi: empat tab ---
         navw = tk.Frame(inner, bg=BG)
-        navw.pack(fill="x", padx=px(10), pady=(px(10), px(4)))
+        navw.pack(fill="x", padx=px(10), pady=(px(8), px(4)))
         self.nav = ui.Segmented(navw, [(k, label) for k, label, _ in self.NAV], "ai", command=self.show_view,
                                 icons={k: ic for k, _, ic in self.NAV}, size=10, pady=6)
         self.nav.pack(fill="x")
 
-        # --- footer: status + pegangan ubah ukuran ---
+        # --- footer: status ringkas + lencana privasi + token + grip ---
         foot = tk.Frame(inner, bg=BG)
         foot.pack(side="bottom", fill="x")
+        tk.Frame(foot, bg=BORDER, height=1).pack(side="top", fill="x")
         self.status = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
-        self.status.pack(side="left", padx=px(12), pady=px(4))
-        self.token_lbl = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="e")
-        self.token_lbl.pack(side="right", padx=(0, px(6)))
-        self.privacy_lbl = tk.Label(foot, bg=BG, fg=GREEN, font=(FONT, 8, "bold"), anchor="e")
-        self.privacy_lbl.pack(side="right", padx=(0, px(8)))
-        self.set_tokens(0, 0)
+        self.status.pack(side="left", padx=(px(10), px(6)), pady=px(4), fill="x", expand=True)
         grip = tk.Label(foot, text="◢", bg=BG, fg=MUTED,
                         cursor="size_nw_se" if sys.platform == "win32" else "bottom_right_corner")
-        grip.pack(side="right", padx=px(2))
+        grip.pack(side="right", padx=(px(2), px(4)))
         grip.bind("<B1-Motion>", self._resize)
         grip.bind("<ButtonRelease-1>", lambda e: self.persist())
+        self.token_lbl = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="e")
+        self.token_lbl.pack(side="right", padx=(0, px(4)))
+        ui.tooltip(self.token_lbl, self._token_tooltip)
+        self.privacy_lbl = tk.Label(foot, bg=BG, fg=GREEN, font=(FONT, 8, "bold"), anchor="e")
+        self.privacy_lbl.pack(side="right", padx=(0, px(6)))
+        ui.tooltip(self.privacy_lbl, self._privacy_tooltip)
+        self.set_tokens(0, 0)
 
         self.body = tk.Frame(inner, bg=BG)
         self.body.pack(fill="both", expand=True)
@@ -2084,56 +2304,59 @@ class Overlay:
         act.columnconfigure(0, weight=1, uniform="a")
         act.columnconfigure(1, weight=1, uniform="a")
         self.btn_scan = ui.Pill(act, "Scan layar", lambda: self.app.start_ask(), kind="primary",
-                                icon_kind="scan", size=11, pady=11)
+                                icon_kind="scan", size=11, pady=9)
         self.btn_scan.grid(row=0, column=0, sticky="ew", padx=(0, px(4)))
         self.btn_area = ui.Pill(act, "Scan area", lambda: self.app.start_ask(area=True), kind="secondary",
-                                icon_kind="area", size=11, pady=11)
+                                icon_kind="area", size=11, pady=9)
         self.btn_area.grid(row=0, column=1, sticky="ew", padx=(px(4), 0))
         self.hint_scan = tk.Label(act, bg=BG, fg=MUTED, font=(FONT, 8))
-        self.hint_scan.grid(row=1, column=0, pady=(px(2), 0))
+        self.hint_scan.grid(row=1, column=0, pady=(px(1), 0))
         self.hint_area = tk.Label(act, bg=BG, fg=MUTED, font=(FONT, 8))
-        self.hint_area.grid(row=1, column=1, pady=(px(2), 0))
+        self.hint_area.grid(row=1, column=1, pady=(px(1), 0))
 
-        # auto scan: pindai layar otomatis setiap kali pengguna berhenti menggulir
-        self.btn_autoscan = ui.Pill(act, "Auto scan saat menggulir", self.app.toggle_autoscan,
-                                    kind="secondary", icon_kind="scan", size=9, pady=6)
-        self.btn_autoscan.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(px(8), 0))
+        # auto scan: pindai layar otomatis (ringkas saat diam, tampilkan panduan hanya saat aktif)
+        self.btn_autoscan = ui.Pill(act, "Auto scan", self.app.toggle_autoscan,
+                                    kind="secondary", icon_kind="scan", size=9, pady=5)
+        self.btn_autoscan.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(px(6), 0))
         self.autoscan_lbl = tk.Label(act, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w", justify="left")
-        self.autoscan_lbl.grid(row=3, column=0, columnspan=2, sticky="w", pady=(px(3), 0))
 
-        # pilihan mode: tombol segmen (bukan teks)
+        # pilihan mode: judul + hint dalam satu baris untuk menghemat ruang jawaban
         mrow = tk.Frame(v, bg=BG)
-        mrow.pack(fill="x", padx=pad, pady=(px(10), 0))
-        tk.Label(mrow, text="Mode jawaban", bg=BG, fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(0, px(2)))
+        mrow.pack(fill="x", padx=pad, pady=(px(8), 0))
+        mhead = tk.Frame(mrow, bg=BG)
+        mhead.pack(fill="x", pady=(0, px(2)))
+        tk.Label(mhead, text="Mode", bg=BG, fg=MUTED, font=(FONT, 8, "bold")).pack(side="left")
+        self.mode_hint = tk.Label(mhead, bg=BG, fg=MUTED, font=(FONT, 8), anchor="e")
+        self.mode_hint.pack(side="right")
         self.mode_seg = ui.Segmented(mrow, [(k, MODES[k][0]) for k in MODES], self.app.cfg["mode"],
-                                     command=lambda k: self.app.set_mode(k), size=10, pady=6)
+                                     command=lambda k: self.app.set_mode(k), size=10, pady=5)
         self.mode_seg.pack(fill="x")
-        self.mode_hint = tk.Label(mrow, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
-        self.mode_hint.pack(fill="x", pady=(px(3), 0))
 
         # toggle cepat referensi lokal (hanya tampil bila fitur tersedia)
         self.v_kb_scan = tk.BooleanVar(value=bool(self.app.cfg["kb_use_on_scan"]))
-        self.kb_chk = tk.Checkbutton(
-            mrow, text="Pakai referensi lokal", variable=self.v_kb_scan,
-            command=self._toggle_kb_scan, highlightthickness=0, bd=0, bg=BG, fg=MUTED,
-            selectcolor=FIELD, activebackground=BG, activeforeground=FG, font=(FONT, 8),
-            anchor="w", cursor="hand2")
+        self.kb_chk = ui.Check(mrow, "Pakai referensi folder lokal", self.v_kb_scan,
+                               command=self._toggle_kb_scan, size=8, fg=MUTED, bg=BG)
         if self.app.kb_ready():
             self.kb_chk.pack(fill="x", pady=(px(4), 0))
 
         # judul area jawaban + alat kecil
         arow = tk.Frame(v, bg=BG)
-        arow.pack(fill="x", padx=pad, pady=(px(8), px(3)))
+        arow.pack(fill="x", padx=pad, pady=(px(7), px(3)))
         tk.Label(arow, text="Jawaban", bg=BG, fg=FG, font=(FONT, 9, "bold")).pack(side="left")
         self.copy_btn = ui.Pill(arow, "Salin", self.copy_answer, kind="secondary", size=8, pady=3, padx=10)
         self.copy_btn.pack(side="right")
         self.extract_btn = ui.Pill(arow, "Ekstrak", self.extract_answer, kind="ghost",
                                    size=8, pady=3, padx=8)
         self.extract_btn.pack(side="right", padx=(0, px(4)))
-        ui.Pill(arow, "A+", lambda: self.change_font(+1), kind="ghost", size=8, pady=3, padx=8).pack(
-            side="right", padx=(0, px(4)))
-        ui.Pill(arow, "A−", lambda: self.change_font(-1), kind="ghost", size=8, pady=3, padx=8).pack(
-            side="right", padx=(0, px(2)))
+        ui.tooltip(self.extract_btn, "Salin hanya blok kode atau rumus dari jawaban")
+        b_plus = ui.Pill(arow, "A+", lambda: self.change_font(+1), kind="ghost", size=8, pady=3, padx=7)
+        b_plus.pack(side="right", padx=(0, px(2)))
+        b_minus = ui.Pill(arow, "A−", lambda: self.change_font(-1), kind="ghost", size=8, pady=3, padx=7)
+        b_minus.pack(side="right", padx=(0, px(2)))
+        ui.tooltip(b_plus, "Perbesar teks jawaban")
+        ui.tooltip(b_minus, "Perkecil teks jawaban")
+        self.stop_btn = ui.Pill(arow, "Stop", self.app.cancel_ai, kind="secondary", size=8, pady=3, padx=9)
+        ui.tooltip(self.stop_btn, "Hentikan jawaban AI sekarang")
 
         # kolom pertanyaan lanjutan
         inp = tk.Frame(v, bg=BG)
@@ -2211,14 +2434,17 @@ class Overlay:
         self.dot.itemconfig(self.dot_item, fill={MUTED: GREEN}.get(color, color))
 
     def set_tokens(self, session: int, total: int, engine: str = ""):
-        """Tampilkan mesin AI aktif + pemakaian token di footer."""
-        if session <= 0 and total <= 0:
-            tok = "0 token"
-        elif total > session:
-            tok = f"{ai.fmt_tokens(session)} token · total {ai.fmt_tokens(total)}"
-        else:
-            tok = f"{ai.fmt_tokens(session)} token"
-        self.token_lbl.config(text=(f"{engine} · {tok}" if engine else tok))
+        """Tampilkan mesin AI aktif + pemakaian token ringkas di footer."""
+        self._tok_session, self._tok_total, self._tok_engine = int(session or 0), int(total or 0), engine
+        short_eng = engine.replace("Gemini · ", "") if engine else ""
+        tok = f"{ai.fmt_tokens(session)} tok" if session > 0 else "0 tok"
+        self.token_lbl.config(text=(f"{short_eng} · {tok}" if short_eng else tok))
+
+    def _token_tooltip(self) -> str:
+        s = getattr(self, "_tok_session", 0)
+        t = getattr(self, "_tok_total", 0)
+        eng = getattr(self, "_tok_engine", "") or self.engine_label()
+        return f"{eng}\nSesi ini: {ai.fmt_tokens(s)} token\nTotal tersimpan: {ai.fmt_tokens(t)} token"
 
     def engine_label(self) -> str:
         """Nama pendek model aktif, mis. 'Gemini · 3.5-flash-lite'."""
@@ -2234,21 +2460,39 @@ class Overlay:
                         self.engine_label())
 
     def refresh_privacy(self):
-        """Indikator kecil di footer bila proteksi privasi aktif."""
+        """Indikator ringkas di footer bila proteksi privasi aktif."""
         try:
             if not self.app.privacy_active():
                 self.privacy_lbl.config(text="", fg=MUTED)
                 return
-            zones = len(privacy.normalize_zones(self.app.cfg["privacy_mask_zones"])) \
-                if self.app.cfg["privacy_mask_enabled"] else 0
-            parts = ["Privasi ✓"]
-            if zones:
-                parts.append(f"{zones} zona")
-            if self.app.cfg["privacy_redact_text"]:
-                parts.append("sensor")
-            self.privacy_lbl.config(text=" · ".join(parts), fg=GREEN)
+            self.privacy_lbl.config(text="Privasi ✓", fg=GREEN)
         except Exception:  # noqa: BLE001
             self.privacy_lbl.config(text="", fg=MUTED)
+
+    def _privacy_tooltip(self) -> str:
+        if not self.app.privacy_active():
+            return ""
+        zones = len(privacy.normalize_zones(self.app.cfg["privacy_mask_zones"])) \
+            if self.app.cfg["privacy_mask_enabled"] else 0
+        lines = ["Proteksi privasi aktif:"]
+        if zones:
+            lines.append(f"• {zones} zona terlarang ditutup di memori")
+        if self.app.cfg["privacy_redact_text"]:
+            lines.append("• Sensor email, token & API key otomatis")
+        return "\n".join(lines)
+
+    def refresh_context_badge(self):
+        """Tampilkan lencana konteks aktif di header bila Smart Context mendeteksi aplikasi."""
+        try:
+            ctx = self.app._active_ctx or {}
+            if self.app.cfg["smart_context"] and ctx.get("kind", "general") != "general":
+                self.ctx_badge.config(text=f"· {ctx.get('label', '')}")
+                if not self.ctx_badge.winfo_manager():
+                    self.ctx_badge.pack(side="left", padx=(px(6), 0))
+            elif self.ctx_badge.winfo_manager():
+                self.ctx_badge.pack_forget()
+        except Exception:  # noqa: BLE001
+            pass
 
     def ctx_prefix(self) -> str:
         """Awalan status berisi konteks aplikasi aktif (Smart Context)."""
@@ -2295,16 +2539,21 @@ class Overlay:
         if active:
             how = "gulir atau ubah layar" if self.app.cfg["auto_scan_mode"] != "scroll" else "gulir layar"
             self.autoscan_lbl.config(
-                text=f"Auto scan aktif: {how}, hasil muncul otomatis. Tekan Stop atau Esc untuk berhenti.",
+                text=f"Auto scan aktif: {how}. Tekan Stop atau Esc untuk berhenti.",
                 fg=ACCENT)
+            if not self.autoscan_lbl.winfo_manager():
+                self.autoscan_lbl.grid(row=3, column=0, columnspan=2, sticky="w", pady=(px(3), 0))
         else:
-            self.autoscan_lbl.config(
-                text=f"Auto scan: mati · {pretty_hotkey(self.app.cfg['hotkey_autoscan'])}", fg=MUTED)
+            if self.autoscan_lbl.winfo_manager():
+                self.autoscan_lbl.grid_forget()
+            self.btn_autoscan.config(
+                text=f"Auto scan · {pretty_hotkey(self.app.cfg['hotkey_autoscan'])}", kind="secondary")
 
     def apply_config(self):
         self._apply_text_font()
         if self.is_visible():
             self.win.attributes("-alpha", float(self.app.cfg["alpha"]))
+        apply_window_glass(self.win, blur=bool(self.app.cfg["blur_enabled"]), border_hex=BORDER)
         self.update_mode()
         self.update_hints()
         self.refresh_engine()
@@ -2357,6 +2606,7 @@ class Overlay:
         self.text.tag_configure("a", foreground=FG)
         self.text.tag_configure("q", foreground=ACCENT, font=(FONT, size, "bold"))
         self.text.tag_configure("err", foreground=RED)
+        setup_rich_tags(self.text, size)
 
     def _show_ph(self):
         self.entry.delete(0, "end")
@@ -2438,7 +2688,10 @@ class Overlay:
             self.win.after_cancel(self._dots_job)
             self._dots_job = None
         self._processing = True
-        self.answer, self.answer_ready = "", False
+        self.answer, self.raw_answer, self.answer_ready = "", "", False
+        self.refresh_context_badge()
+        if not self.stop_btn.winfo_manager():
+            self.stop_btn.pack(side="right", padx=(0, px(4)))
         self.set_text("")
         self.set_status("Menjawab…", AMBER)
 
@@ -2451,19 +2704,33 @@ class Overlay:
         self.text.configure(state="disabled")
         self.text.see("end")
 
-    def finish_stream(self, text: str, ok: bool, elapsed: float, usage=None):
-        """Ganti isi area jawaban dengan teks final yang sudah dibersihkan."""
+    def finish_stream(self, text: str, ok: bool, elapsed: float, usage=None, raw: str = None,
+                      cancelled: bool = False):
+        """Ganti isi area jawaban dengan teks final berformat rapi."""
         self._processing = False
+        if self.stop_btn.winfo_manager():
+            self.stop_btn.pack_forget()
+        if cancelled:
+            cur_text = self.text.get("1.0", "end-1c").strip()
+            self.answer = cur_text
+            self.raw_answer = cur_text
+            self.answer_ready = bool(cur_text)
+            self.set_status("Dihentikan.", AMBER)
+            return
         if ok:
-            self.answer, self.answer_ready = text, True
-            self.set_text(text)
+            self.answer = text
+            self.raw_answer = raw or text
+            self.answer_ready = True
+            self.text.configure(state="normal", fg=FG)
+            render_rich(self.text, self.raw_answer, base_tag="a", clear=True)
+            self.text.configure(state="disabled")
             self.set_status(self.ctx_prefix() + f"Selesai · {elapsed:.1f} dtk" + self._tok(usage),
                             GREEN)
             if self.app.cfg["auto_copy"]:
                 self.copy_answer(silent=True)
             self._arm_autohide()
         else:
-            self.answer, self.answer_ready = "", False
+            self.answer, self.raw_answer, self.answer_ready = "", "", False
             self.set_text(text, RED)
             self.set_status("Gagal", RED)
 
@@ -2473,21 +2740,27 @@ class Overlay:
         self.set_text("Memproses layar" + "." * (n % 4), MUTED)
         self._dots_job = self.win.after(350, self._tick, n + 1)
 
-    def show_answer(self, text: str, ok: bool, elapsed: float, usage=None):
+    def show_answer(self, text: str, ok: bool, elapsed: float, usage=None, raw: str = None):
         self.show_view("ai")
         self._processing = False
+        if self.stop_btn.winfo_manager():
+            self.stop_btn.pack_forget()
         if self._dots_job:
             self.win.after_cancel(self._dots_job)
         if ok:
-            self.answer, self.answer_ready = text, True
-            self.set_text(text)
+            self.answer = text
+            self.raw_answer = raw or text
+            self.answer_ready = True
+            self.text.configure(state="normal", fg=FG)
+            render_rich(self.text, self.raw_answer, base_tag="a", clear=True)
+            self.text.configure(state="disabled")
             self.set_status(self.ctx_prefix() + f"Selesai · {elapsed:.1f} dtk" + self._tok(usage),
                             GREEN)
             if self.app.cfg["auto_copy"]:
                 self.copy_answer(silent=True)
             self._arm_autohide()
         else:
-            self.answer, self.answer_ready = "", False
+            self.answer, self.raw_answer, self.answer_ready = "", "", False
             self.set_text(text, RED)
             self.set_status("Gagal", RED)
 
@@ -2526,10 +2799,11 @@ class Overlay:
 
     def extract_answer(self):
         """Salin hanya bagian kode/rumus dari jawaban (satu klik)."""
-        if not self.answer:
+        src = getattr(self, "raw_answer", "") or self.answer
+        if not src:
             self.set_status("Belum ada jawaban.", AMBER)
             return
-        payload = self.extract_payload(self.answer)
+        payload = self.extract_payload(src)
         if not payload:
             self.set_status("Tidak ada blok kode/rumus pada jawaban ini.", AMBER)
             return
@@ -2594,7 +2868,6 @@ class Overlay:
             self.win.after_cancel(self._dots_job)
             self._dots_job = None
         self._processing = False
-        self.btn_autoscan.config(text="Auto scan saat menggulir", kind="secondary")
         self._set_autoscan_hint(False)
         self.set_status(reason, MUTED)
         if self.answer_ready:
@@ -2661,6 +2934,9 @@ class Overlay:
         self.win.deiconify()
         self.win.attributes("-topmost", True)
         self.win.lift()
+        if not self._glass_applied:
+            self._glass_applied = True
+            apply_window_glass(self.win, blur=bool(self.app.cfg["blur_enabled"]), border_hex=BORDER)
         self._fade(0.2, target)
 
     def _fade(self, a: float, target: float):
@@ -2723,10 +2999,11 @@ class HistoryDialog:
         w.configure(bg=BG)
         w.attributes("-topmost", True)
         sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
-        W, H = min(px(760), sw - px(40)), min(px(560), int(sh * 0.85))
+        W, H = min(px(780), sw - px(40)), min(px(580), int(sh * 0.85))
         w.geometry(f"{W}x{H}+{(sw - W) // 2}+{max(0, (sh - H) // 3)}")
-        w.minsize(px(520), px(380))
+        w.minsize(px(540), px(400))
         w.protocol("WM_DELETE_WINDOW", self.close)
+        apply_window_glass(w, blur=False, border_hex=BORDER)
 
         top = tk.Frame(w, bg=BG)
         top.pack(fill="x", padx=px(14), pady=(px(12), px(6)))
@@ -2736,8 +3013,16 @@ class HistoryDialog:
                      highlightcolor=ACCENT, font=(FONT, 10))
         e.pack(side="left", fill="x", expand=True, ipady=px(6))
         self.v_q.trace_add("write", lambda *_: self.refresh())
-        ui.Pill(top, "Cari", self.refresh, kind="secondary", size=9, pady=6).pack(
-            side="left", padx=(px(6), 0))
+        kinds = [("", "Semua", "Tampilkan seluruh riwayat"),
+                 ("scan", "Scan layar", ""),
+                 ("area", "Scan area", ""),
+                 ("autoscan", "Auto scan", ""),
+                 ("chat", "Chat", ""),
+                 ("rewrite", "Tulis ulang", ""),
+                 ("catat", "Catatan", "")]
+        self.sel_kind = ui.Select(top, kinds, value="", command=lambda _v: self.refresh(),
+                                  size=9, pady=6)
+        self.sel_kind.pack(side="left", padx=(px(8), 0))
 
         body = tk.Frame(w, bg=BG)
         body.pack(fill="both", expand=True, padx=px(14), pady=px(4))
@@ -2767,6 +3052,8 @@ class HistoryDialog:
                                     highlightbackground=BORDER, padx=px(8), pady=px(6),
                                     font=(FONT, 9), width=30)
         self.preview.pack(fill="both", expand=True, pady=(px(4), 0))
+        self.preview.tag_configure("hq", foreground=ACCENT, font=(FONT, 9, "bold"))
+        setup_rich_tags(self.preview, 9)
         self.preview.configure(state="disabled")
 
         bar = tk.Frame(w, bg=BG)
@@ -2778,8 +3065,10 @@ class HistoryDialog:
             side="left", padx=(px(6), 0))
         ui.Pill(bar, "Simpan .md…", self.save, kind="secondary", size=9, pady=6).pack(
             side="left", padx=(px(6), 0))
-        ui.Pill(bar, "Hapus semua", self.clear_all, kind="ghost", size=9, pady=6).pack(
+        ui.Pill(bar, "Hapus", self.delete_one, kind="ghost", size=9, pady=6).pack(
             side="left", padx=(px(6), 0))
+        ui.Pill(bar, "Hapus semua", self.clear_all, kind="ghost", size=9, pady=6).pack(
+            side="left", padx=(px(2), 0))
         ui.Pill(bar, "Tutup", self.close, kind="ghost", size=9, pady=6).pack(side="right")
         self.status = tk.Label(bar, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
         self.status.pack(side="left", padx=px(10), fill="x", expand=True)
@@ -2788,13 +3077,15 @@ class HistoryDialog:
 
     # ---------- daftar ----------
     def refresh(self):
-        self.entries = store.search(self.v_q.get())
+        kind = self.sel_kind.get()
+        self.entries = store.search(self.v_q.get(), kind=kind)
         self.list.delete(0, "end")
         for e in self.entries:
             head = f"{e.get('ts', '')[:16]}  ·  {store.label(e.get('kind', ''))}"
             self.list.insert("end", f"{head}  ·  {store.preview(e.get('question', ''), 40)}")
         total, shown = store.count(), len(self.entries)
-        self.count_lbl.config(text=(f"{shown} dari {total} entri" if self.v_q.get().strip()
+        filtered = bool(self.v_q.get().strip() or kind)
+        self.count_lbl.config(text=(f"{shown} dari {total} entri" if filtered
                                     else f"{total} entri tersimpan"))
         if self.entries:
             self.list.selection_set(0)
@@ -2812,12 +3103,14 @@ class HistoryDialog:
         e = self.sel
         self.meta.config(text=f"{store.label(e.get('kind', ''))} · {e.get('ts', '')}"
                               f" · {ai.fmt_tokens(e.get('tokens', 0))} token")
-        self._set_preview(f"{e.get('question', '')}\n\n{e.get('answer', '')}")
+        self._set_preview(e.get("answer", ""), question=e.get("question", ""))
 
-    def _set_preview(self, text: str):
+    def _set_preview(self, text: str, question: str = ""):
         self.preview.configure(state="normal")
         self.preview.delete("1.0", "end")
-        self.preview.insert("1.0", text)
+        if question:
+            self.preview.insert("end", question + "\n\n", "hq")
+        render_rich(self.preview, text, base_tag="", clear=False)
         self.preview.configure(state="disabled")
 
     # ---------- aksi ----------
@@ -2863,6 +3156,16 @@ class HistoryDialog:
         self.btn_catat.config(state="normal")
         self.set_status(msg, GREEN if ok else RED)
 
+    def delete_one(self):
+        if not self.sel:
+            self.set_status("Pilih salah satu entri dulu.", AMBER)
+            return
+        if store.delete_entry(self.sel):
+            self.refresh()
+            self.set_status("Entri dihapus.", MUTED)
+        else:
+            self.set_status("Entri tidak ditemukan.", AMBER)
+
     def clear_all(self):
         n = store.count()
         if not n:
@@ -2890,6 +3193,9 @@ class HistoryDialog:
 
 # ============================== PENGATURAN ==============================
 class SettingsWindow:
+    TABS = (("ai", "AI & Model"), ("hotkey", "Hotkey"), ("scan", "Scan"),
+            ("privasi", "Privasi & Ref"), ("tampilan", "Tampilan"))
+
     def __init__(self, app: "App"):
         self.app = app
         cfg = app.cfg
@@ -2901,26 +3207,34 @@ class SettingsWindow:
         w.attributes("-topmost", True)
         w.protocol("WM_DELETE_WINDOW", self.close)
 
-        # Ukuran kotak yang tidak melebihi layar; isinya bisa di-scroll
         sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
-        W, H = px(580), min(px(580), int(sh * 0.85))
+        W, H = px(600), min(px(580), int(sh * 0.85))
         w.geometry(f"{W}x{H}+{(sw - W) // 2}+{max(0, (sh - H) // 3)}")
-        w.minsize(W, min(px(320), H))
+        w.minsize(W, min(px(360), H))
         w.maxsize(W, sh)
+        apply_window_glass(w, blur=False, border_hex=BORDER)
+
+        # Navigasi kategori di bagian atas
+        nav_box = tk.Frame(w, bg=BAR)
+        nav_box.pack(fill="x")
+        self.tab_nav = ui.Segmented(nav_box, self.TABS, "ai", command=self._show_tab,
+                                    size=9, pady=6, bg=BAR)
+        self.tab_nav.pack(fill="x", padx=px(14), pady=px(10))
+        tk.Frame(w, bg=BORDER, height=1).pack(fill="x")
 
         # Footer tetap: pesan error + tombol Simpan/Batal selalu terlihat
         footer = tk.Frame(w, bg=BG)
         footer.pack(side="bottom", fill="x")
-        tk.Frame(footer, bg=BAR, height=1).pack(fill="x")
+        tk.Frame(footer, bg=BORDER, height=1).pack(fill="x")
         self.err = tk.Label(footer, text="", bg=BG, fg=RED, font=(FONT, 9), anchor="w",
-                            justify="left", wraplength=px(540))
+                            justify="left", wraplength=px(560))
         self.err.pack(fill="x", padx=px(20), pady=(px(6), 0))
         bf = tk.Frame(footer, bg=BG)
         bf.pack(fill="x", padx=px(20), pady=px(10))
         ui.Pill(bf, "Simpan", self._save, kind="primary", size=10, pady=8, padx=24).pack(side="right")
         ui.Pill(bf, "Batal", self.close, kind="secondary", size=10, pady=8, padx=18).pack(side="right", padx=px(8))
 
-        # Area isi yang bisa di-scroll
+        # Area isi yang bisa di-scroll per tab
         body = tk.Frame(w, bg=BG)
         body.pack(fill="both", expand=True)
         self.canvas = tk.Canvas(body, bg=BG, highlightthickness=0, bd=0,
@@ -2929,48 +3243,52 @@ class SettingsWindow:
         self.canvas.configure(yscrollcommand=vbar.set)
         vbar.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
-        frm = tk.Frame(self.canvas, bg=BG, padx=px(20), pady=px(12))
-        win_id = self.canvas.create_window((0, 0), window=frm, anchor="nw")
-        frm.bind("<Configure>",
-                 lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.host = tk.Frame(self.canvas, bg=BG, padx=px(20), pady=px(10))
+        win_id = self.canvas.create_window((0, 0), window=self.host, anchor="nw")
+        self.host.bind("<Configure>",
+                       lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
         self.canvas.bind("<Configure>",
                          lambda e: self.canvas.itemconfigure(win_id, width=e.width))
         w.bind("<MouseWheel>", self._on_wheel)
         w.bind("<Button-4>", lambda e: self._scroll(-1))
         w.bind("<Button-5>", lambda e: self._scroll(1))
-        self.frm = frm
-        self.row = 0
 
-        # --- Koneksi ---
-        self._section("KONEKSI AI")
+        self.pages = {}
+        for k, _lab in self.TABS:
+            p = tk.Frame(self.host, bg=BG)
+            p.columnconfigure(1, weight=1)
+            self.pages[k] = p
+
+        # --- Tab 1: AI & Model ---
+        self._use_tab("ai")
+        self._section("KONEKSI GEMINI")
         self.v_key = tk.StringVar(value=cfg["api_key"] or "")
-        self.e_key = self._entry(frm, self.v_key, show="•")
+        self.e_key = self._entry(self.frm, self.v_key, show="•")
         self._add("API key", self.e_key)
         self.v_show = tk.BooleanVar(value=False)
         self._check("Tampilkan API key", self.v_show,
                     lambda: self.e_key.config(show="" if self.v_show.get() else "•"))
 
-        # tingkat biaya: hemat / standar / tinggi -> memilih model Gemini 3.5 otomatis
         tier = cfg["tier"] if cfg["tier"] in ai.TIERS else "hemat"
-        self.seg_tier = ui.Segmented(frm, [(k, v) for k, v in ai.TIERS.items()], tier,
+        self.seg_tier = ui.Segmented(self.frm, [(k, v) for k, v in ai.TIERS.items()], tier,
                                      command=self._on_tier, size=9, pady=5)
         self._add("Tingkat biaya", self.seg_tier)
 
         self.v_model = tk.StringVar(value=cfg["model"] or ai.model_for(tier))
-        self._add("Model", self._entry(frm, self.v_model))
-        self.tier_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
-                                 wraplength=px(430), justify="left", anchor="w")
+        self._add("Model", self._entry(self.frm, self.v_model))
+        self.tier_lbl = tk.Label(self.frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
+                                 wraplength=px(380), justify="left", anchor="w")
         self._add("", self.tier_lbl)
         self._update_tier_lbl()
 
-        tf = tk.Frame(frm, bg=BG)
+        tf = tk.Frame(self.frm, bg=BG)
         ui.Pill(tf, "Tes koneksi", self._test, kind="secondary", size=9, pady=5).pack(side="left")
         self.test_lbl = tk.Label(tf, text="", bg=BG, fg=MUTED, font=(FONT, 9),
-                                 wraplength=px(300), justify="left")
+                                 wraplength=px(280), justify="left")
         self.test_lbl.pack(side="left", padx=px(10))
         self._add("", tf)
 
-        tkf = tk.Frame(frm, bg=BG)
+        tkf = tk.Frame(self.frm, bg=BG)
         self.token_lbl = tk.Label(tkf, text="", bg=BG, fg=FG, font=(FONT, 9, "bold"))
         self.token_lbl.pack(side="left")
         ui.Pill(tkf, "Reset", self._reset_tokens, kind="ghost", size=8, pady=3, padx=8).pack(
@@ -2979,28 +3297,31 @@ class SettingsWindow:
         self._refresh_token_lbl()
 
         self.v_mode = tk.StringVar(value=MODES[cfg["mode"]][0])
-        seg = ui.Segmented(frm, [(k, MODES[k][0]) for k in MODES], cfg["mode"],
+        seg = ui.Segmented(self.frm, [(k, MODES[k][0]) for k in MODES], cfg["mode"],
                            command=lambda k: self.v_mode.set(MODES[k][0]), size=10, pady=5)
-        self._add("Mode jawaban", seg)
+        self._add("Mode bawaan", seg)
 
-        # --- Hotkey ---
-        self._section("HOTKEY  (klik kolom, lalu tekan kombinasi tombol)")
+        # --- Tab 2: Hotkey ---
+        self._use_tab("hotkey")
+        self._section("HOTKEY GLOBAL  (klik kolom, lalu tekan kombinasi tombol)")
         self.hk = {}
         for key, label in (("hotkey_ask", "Tanya AI (layar penuh)"),
                            ("hotkey_area", "Tanya area layar"),
                            ("hotkey_chat", "Buka chat (kirim file)"),
                            ("hotkey_convert", "Buka converter file"),
                            ("hotkey_rewrite", "Buka tulis ulang"),
-                           ("hotkey_autoscan", "Auto scan (pindai saat menggulir)"),
+                           ("hotkey_autoscan", "Auto scan"),
                            ("hotkey_toggle", "Tampil / sembunyi"),
-                           ("hotkey_mode", "Ganti mode"), ("hotkey_quit", "Keluar")):
-            self.hk[key] = HotkeyEntry(frm, cfg[key])
+                           ("hotkey_mode", "Ganti mode"),
+                           ("hotkey_quit", "Keluar")):
+            self.hk[key] = HotkeyEntry(self.frm, cfg[key])
             self._add(label, self.hk[key])
 
-        # --- Auto scan ---
+        # --- Tab 3: Scan & Konteks ---
+        self._use_tab("scan")
         self._section("PINDAI OTOMATIS (AUTO SCAN)")
         self.seg_scan = ui.Segmented(
-            frm, [("realtime", "Realtime"), ("scroll", "Saat menggulir")],
+            self.frm, [("realtime", "Realtime"), ("scroll", "Saat menggulir")],
             cfg["auto_scan_mode"] if cfg["auto_scan_mode"] in ("realtime", "scroll") else "realtime",
             size=9, pady=5)
         self._add("Mode pindai", self.seg_scan)
@@ -3008,61 +3329,60 @@ class SettingsWindow:
         self._add("Jeda sebelum memindai (detik)", self._spin_float(self.v_scan_delay, 0.2, 10.0))
         self.v_scan_max = tk.IntVar(value=int(cfg["auto_scan_max"]))
         self._add("Batas pindai per sesi (0 = tanpa batas)", self._spin(self.v_scan_max, 0, 50))
-        tk.Label(frm, text="Realtime: layar dipantau terus-menerus, jadi jawaban langsung dibuat begitu "
-                           "isi layar berubah (soal baru muncul) tanpa perlu menggulir. Saat menggulir: "
-                           "hanya memindai setelah kamu berhenti menggulir. Area jendela program diabaikan "
-                           "agar tidak memicu pindai berulang. Screenshot hanya di memori, tidak ke disk.",
-                 bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(430), justify="left").grid(
-            row=self.row, column=0, columnspan=2, sticky="w")
+        tk.Label(self.frm, text="Realtime: memindai otomatis begitu isi layar berubah. Saat menggulir: "
+                                "hanya memindai setelah berhenti menggulir. Screenshot tetap di memori.",
+                 bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(520), justify="left").grid(
+            row=self.row, column=0, columnspan=2, sticky="w", pady=(px(2), px(8)))
         self.row += 1
 
-        # --- Privasi ---
-        self._section("PRIVASI")
+        self._section("DETEKSI KONTEKS OTOMATIS")
+        self.v_ctx = tk.BooleanVar(value=bool(cfg["smart_context"]))
+        self._check("Sesuaikan jawaban dengan aplikasi aktif (Smart Context)", self.v_ctx)
+
+        # --- Tab 4: Privasi & Referensi ---
+        self._use_tab("privasi")
+        self._section("PROTEKSI PRIVASI")
         self.v_redact = tk.BooleanVar(value=bool(cfg["privacy_redact_text"]))
         self._check("Sensor otomatis teks sensitif (email, token, API key) sebelum kirim", self.v_redact)
         self.v_mask = tk.BooleanVar(value=bool(cfg["privacy_mask_enabled"]))
         self._check("Tutup zona terlarang pada screenshot", self.v_mask)
-        zrow = tk.Frame(frm, bg=BG)
-        ui.Pill(zrow, "Pilih zona terlarang…", self._pick_zones, kind="secondary",
+        zrow = tk.Frame(self.frm, bg=BG)
+        ui.Pill(zrow, "Pilih zona…", self._pick_zones, kind="secondary",
                 size=9, pady=5).pack(side="left")
-        ui.Pill(zrow, "Hapus semua zona", self._clear_zones, kind="ghost",
-                size=8, pady=3, padx=8).pack(side="left", padx=(px(6), 0))
+        ui.Pill(zrow, "Hapus semua", self._clear_zones, kind="ghost",
+                size=8, pady=4, padx=8).pack(side="left", padx=(px(6), 0))
         self.zone_lbl = tk.Label(zrow, text="", bg=BG, fg=MUTED, font=(FONT, 8))
         self.zone_lbl.pack(side="left", padx=px(8))
         self._add("Zona masking", zrow)
-        self.priv_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
-                                 wraplength=px(430), justify="left", anchor="w")
+        self.priv_lbl = tk.Label(self.frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
+                                 wraplength=px(380), justify="left", anchor="w")
         self._add("", self.priv_lbl)
         self._refresh_zone_lbl()
 
-        # --- Smart context ---
-        self.v_ctx = tk.BooleanVar(value=bool(cfg["smart_context"]))
-        self._check("Sesuaikan jawaban dengan aplikasi aktif (Smart Context)", self.v_ctx)
-
-        # --- Referensi lokal ---
         self._section("REFERENSI LOKAL (BASIS PENGETAHUAN PRIBADI)")
         self.v_kb = tk.BooleanVar(value=bool(cfg["kb_enabled"]))
         self._check("Aktifkan referensi dari folder lokal", self.v_kb)
         self.v_kb_scan = tk.BooleanVar(value=bool(cfg["kb_use_on_scan"]))
         self._check("Pakai referensi juga saat Scan layar", self.v_kb_scan)
-        kbrow = tk.Frame(frm, bg=BG)
+        kbrow = tk.Frame(self.frm, bg=BG)
         ui.Pill(kbrow, "Pilih folder…", self._pick_kb_folder, kind="secondary",
                 size=9, pady=5).pack(side="left")
         ui.Pill(kbrow, "Perbarui indeks", self._sync_kb, kind="ghost",
                 size=9, pady=5).pack(side="left", padx=(px(6), 0))
         self._add("Folder referensi", kbrow)
-        self.kb_folder_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
-                                      wraplength=px(430), justify="left", anchor="w")
+        self.kb_folder_lbl = tk.Label(self.frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
+                                      wraplength=px(380), justify="left", anchor="w")
         self._add("", self.kb_folder_lbl)
-        self.kb_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 9),
-                               wraplength=px(430), justify="left", anchor="w")
+        self.kb_lbl = tk.Label(self.frm, text="", bg=BG, fg=MUTED, font=(FONT, 9),
+                               wraplength=px(380), justify="left", anchor="w")
         self._add("Status indeks", self.kb_lbl)
         self._refresh_kb_lbl()
 
-        # --- Tampilan ---
-        self._section("TAMPILAN")
+        # --- Tab 5: Tampilan & Aplikasi ---
+        self._use_tab("tampilan")
+        self._section("TAMPILAN & KACA")
         self.v_theme = tk.StringVar(value=cfg["theme"] if cfg["theme"] in theme.THEMES else theme.DEFAULT)
-        sw_row = tk.Frame(frm, bg=BG)
+        sw_row = tk.Frame(self.frm, bg=BG)
         self.swatches = {}
         for i, (key, _name) in enumerate(theme.names()):
             sw_ = ui.ThemeSwatch(sw_row, theme.THEMES[key], selected=(key == self.v_theme.get()),
@@ -3070,8 +3390,10 @@ class SettingsWindow:
             sw_.grid(row=i // 3, column=i % 3, padx=(0, px(8)), pady=(0, px(8)))
             self.swatches[key] = sw_
         self._add("Tema warna", sw_row)
+        self.v_blur = tk.BooleanVar(value=bool(cfg["blur_enabled"]))
+        self._check("Efek blur kaca transparan (Windows 10/11)", self.v_blur)
         self.v_alpha = tk.DoubleVar(value=float(cfg["alpha"]))
-        sc = tk.Scale(frm, from_=0.5, to=1.0, resolution=0.02, orient="horizontal",
+        sc = tk.Scale(self.frm, from_=0.5, to=1.0, resolution=0.02, orient="horizontal",
                       variable=self.v_alpha, bg=BG, fg=FG, troughcolor=FIELD,
                       highlightthickness=0, length=px(220), bd=0)
         self._add("Transparansi", sc)
@@ -3079,6 +3401,8 @@ class SettingsWindow:
         self._add("Ukuran font", self._spin(self.v_font, 8, 24))
         self.v_hide = tk.IntVar(value=int(cfg["auto_hide_seconds"] or 0))
         self._add("Auto-sembunyi (detik, 0 = mati)", self._spin(self.v_hide, 0, 300))
+
+        self._section("PERILAKU & PEMBARUAN")
         self.v_copy = tk.BooleanVar(value=bool(cfg["auto_copy"]))
         self._check("Salin jawaban otomatis ke clipboard", self.v_copy)
         self.v_auto = tk.BooleanVar(value=bool(cfg["autostart"]))
@@ -3090,8 +3414,8 @@ class SettingsWindow:
         self._check("Pasang update otomatis (program restart sendiri)", self.v_autoupd)
         self.v_hist = tk.BooleanVar(value=bool(cfg["save_history"]))
         self._check("Simpan riwayat jawaban (hanya teks, tanpa gambar)", self.v_hist)
-        vf = tk.Frame(frm, bg=BG)
-        vf.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
+        vf = tk.Frame(self.frm, bg=BG)
+        vf.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=(px(10), 0))
         tk.Label(vf, text=f"Floating AI v{__version__}", bg=BG, fg=MUTED, font=(FONT, 8)).pack(side="left")
         for text, cmd in (("Buka panduan", app.show_onboarding),
                           ("Lihat changelog", lambda: app.show_changelog(changelog.load(), "Riwayat perubahan")),
@@ -3099,11 +3423,23 @@ class SettingsWindow:
             ui.Pill(vf, text, cmd, kind="secondary", size=8, pady=3, padx=9).pack(side="left", padx=(px(8), 0))
         self.row += 1
 
-        self._guard_wheel(frm)
+        self._show_tab("ai")
+        self._guard_wheel(self.host)
+
+    def _use_tab(self, key: str):
+        self.frm = self.pages[key]
+        self.row = 0
+
+    def _show_tab(self, key: str):
+        self.tab_nav.set(key)
+        for p in self.pages.values():
+            p.pack_forget()
+        self.pages[key].pack(fill="both", expand=True)
+        self.canvas.yview_moveto(0.0)
 
     # ---------- scroll ----------
     def _scroll(self, units: int):
-        if self.frm.winfo_reqheight() > self.canvas.winfo_height():
+        if self.host.winfo_reqheight() > self.canvas.winfo_height():
             self.canvas.yview_scroll(units, "units")
 
     def _on_wheel(self, e):
@@ -3149,10 +3485,8 @@ class SettingsWindow:
                           highlightbackground=BAR, font=(FONT, 10))
 
     def _check(self, text, var, cmd=None):
-        cb = tk.Checkbutton(self.frm, highlightthickness=0, bd=0, text=text, variable=var, command=cmd, bg=BG, fg=FG,
-                            selectcolor=FIELD, activebackground=BG, activeforeground=FG,
-                            font=(FONT, 10), anchor="w")
-        cb.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=px(2))
+        cb = ui.Check(self.frm, text, var, command=cmd, size=9, bg=BG, fg=FG)
+        cb.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=px(3))
         self.row += 1
 
     # ---------- aksi ----------
@@ -3365,6 +3699,7 @@ class SettingsWindow:
         cfg["smart_context"] = bool(self.v_ctx.get())
         cfg["kb_enabled"] = bool(self.v_kb.get())
         cfg["kb_use_on_scan"] = bool(self.v_kb_scan.get())
+        cfg["blur_enabled"] = bool(self.v_blur.get())
         cfg["theme"] = self.v_theme.get()
         cfg.data.update(hk)
 
@@ -3413,6 +3748,8 @@ class App:
         self.chat_ai = None             # percakapan tab Chat (riwayat multi-giliran)
         self.chat_ai_key = None         # (tier, model, key) pemilik chat_ai
         self.chat_busy = False
+        self._ask_cancel = None
+        self._chat_cancel = None
 
         self.update_dialog = None
         self.onboarding = None
@@ -3905,12 +4242,15 @@ class App:
             self.overlay.chatp.append_stream(ev[1])
         elif kind == "chat_answer":
             self.chat_busy = False
+            self._chat_cancel = None
             usage = ev[4] if len(ev) > 4 else None
+            cancelled = ev[6] if len(ev) > 6 else False
+            raw = ev[7] if len(ev) > 7 else None
             self.add_tokens(usage)
-            self.overlay.chatp.show_answer(ev[1], ev[2], ev[3], usage)
+            self.overlay.chatp.show_answer(ev[1], ev[2], ev[3], usage, raw=raw, cancelled=cancelled)
             self.overlay.show()
             self.overlay.show_view("chat")
-            if ev[2]:
+            if ev[2] and not cancelled:
                 self.record("chat", ev[5] if len(ev) > 5 else "", ev[1],
                             mode=self.cfg["tier"], tokens=(usage or {}).get("total", 0))
         elif kind == "privacy_note":
@@ -3955,13 +4295,16 @@ class App:
             self.overlay.append_stream(ev[1])
         elif kind == "answer":
             self.busy = False
+            self._ask_cancel = None
             if len(ev) > 4:
                 self.chat = ev[4]
             usage = ev[5] if len(ev) > 5 else None
+            cancelled = ev[6] if len(ev) > 6 else False
+            raw = ev[7] if len(ev) > 7 else None
             self.add_tokens(usage)
-            self.overlay.finish_stream(ev[1], ev[2], ev[3], usage)
+            self.overlay.finish_stream(ev[1], ev[2], ev[3], usage, raw=raw, cancelled=cancelled)
             self.overlay.show()
-            if ev[2]:
+            if ev[2] and not cancelled:
                 kind_ = getattr(self, "_ask_kind", "scan")
                 label = ("Scan area" if kind_ == "area" else "Scan layar")
                 self.record(kind_, f"{label} · {MODES[self.cfg['mode']][0]}", ev[1],
@@ -4206,13 +4549,21 @@ class App:
     def _submit(self, img):
         self.chat = None
         self._ask_kind = "area" if getattr(self, "_ask_area", False) else "scan"
+        cancel_ev = threading.Event()
+        self._ask_cancel = cancel_ev
         self.overlay.begin_streaming()
         self.overlay.show()
         prompt = MODES[self.cfg["mode"]][1] + NO_MD
         prompt += self._context_addon()
         prompt += self._kb_addon_for_scan(img)
         threading.Thread(target=self._worker, daemon=True,
-                         args=(img, self.ai_spec(), prompt)).start()
+                         args=(img, self.ai_spec(), prompt, cancel_ev)).start()
+
+    def cancel_ai(self):
+        """Hentikan streaming jawaban pada tab Tanya AI."""
+        if self._ask_cancel is not None:
+            self._ask_cancel.set()
+            self.overlay.set_status("Menghentikan…", AMBER)
 
     def _detect_context(self):
         """Catat aplikasi aktif (dipakai untuk menyesuaikan prompt & cache)."""
@@ -4270,14 +4621,17 @@ class App:
         self._kb_sources_used = srcs
         return "\n\n" + blok
 
-    def _worker(self, img, spec, prompt):
+    def _worker(self, img, spec, prompt, cancel_ev=None):
         t0 = time.time()
         try:
             client = self.get_client(spec)
             chat = client.chats.create(model=client.model)
-            resp = chat.send_message_stream([img, prompt], self._delta_poster())
-            text = clean_markdown(resp.text or "") or "(Tidak ada teks yang dikembalikan.)"
-            post(("answer", text, True, time.time() - t0, chat, resp.usage))
+            resp = chat.send_message_stream([img, prompt], self._delta_poster(),
+                                            cancel_event=cancel_ev)
+            cancelled = resp.finish_reason == "CANCELLED"
+            raw_text = (resp.text or "").strip()
+            text = clean_markdown(raw_text) or ("(Dihentikan.)" if cancelled else "(Tidak ada teks yang dikembalikan.)")
+            post(("answer", text, not cancelled, time.time() - t0, chat, resp.usage, cancelled, raw_text))
         except Exception as e:  # noqa: BLE001
             log.exception("Panggilan AI gagal")
             post(("answer", friendly_error(e), False, time.time() - t0))
@@ -4349,6 +4703,43 @@ class App:
         self.chat_ai = None
         self.chat_ai_key = None
 
+    def cancel_chat(self):
+        """Hentikan streaming jawaban pada tab Chat."""
+        if self._chat_cancel is not None:
+            self._chat_cancel.set()
+            self.overlay.chatp.set_status("Menghentikan…", AMBER)
+
+    def capture_area_for_chat(self):
+        """Ambil area layar di memori dan lampirkan langsung ke tab Chat."""
+        if getattr(self.overlay, "no_capture", False):
+            self.root.update()
+        else:
+            self.overlay.hide(persist=False)
+            self.root.update()
+            time.sleep(0.12)
+        try:
+            raw = grab_screen()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Gagal mengambil area untuk chat")
+            self.overlay.show()
+            self.overlay.show_view("chat")
+            self.overlay.chatp.set_status(f"Gagal mengambil layar: {e}", RED)
+            return
+
+        def on_done(box):
+            try:
+                if box:
+                    cropped = self._apply_privacy_mask(raw).crop(box)
+                    self.overlay.chatp.add_image(cropped, time.strftime("area-%H%M%S.png"))
+                    cropped.close()
+            finally:
+                raw.close()
+                self.overlay.show()
+                self.overlay.show_view("chat")
+                self.overlay.chatp.inp.focus_set()
+
+        AreaSelector(self, raw, on_done)
+
     def send_chat(self, text: str, files):
         panel = self.overlay.chatp
         if self.chat_busy:
@@ -4361,11 +4752,15 @@ class App:
             return
         self.chat_busy = True
         self._last_query = text
+        cancel_ev = threading.Event()
+        self._chat_cancel = cancel_ev
         panel.begin(text, files)
+        items = [({"name": f["name"], "image": f["image"].copy()} if isinstance(f, dict) else Path(f))
+                 for f in files]
         threading.Thread(target=self._chat_worker, daemon=True,
-                         args=(text, [Path(f) for f in files], self.ai_spec())).start()
+                         args=(text, items, self.ai_spec(), cancel_ev)).start()
 
-    def _chat_worker(self, text, files, spec):
+    def _chat_worker(self, text, files, spec, cancel_ev=None):
         t0 = time.time()
         imgs = []
         try:
@@ -4377,7 +4772,16 @@ class App:
             safe_text, mapping = self.redact(text)
             contents, labels = [safe_text], []
             redacted = privacy.count_redactions(mapping)
-            for path in files:
+            for item in files:
+                if isinstance(item, dict):
+                    im = item["image"]
+                    im.thumbnail((1600, 1600))
+                    rgb = im.convert("RGB")
+                    im.close()
+                    imgs.append(rgb)
+                    labels.append(f"gambar {item['name']}")
+                    continue
+                path = item
                 ext = path.suffix.lower()
                 if ext in cv.IMAGE_EXT:
                     img = Image.open(path)
@@ -4416,12 +4820,16 @@ class App:
             if blok:
                 contents.append(blok)
 
-            resp = self.chat_ai.send_message_stream(contents, self._chat_delta_poster())
-            out = clean_markdown(resp.text or "").strip() or "(Tidak ada jawaban.)"
-            out = privacy.unredact_text(out, mapping)   # kembalikan data asli untuk pengguna
-            if srcs:
-                out += "\n\nReferensi: " + ", ".join(srcs)
-            post(("chat_answer", out, True, time.time() - t0, resp.usage, text))
+            resp = self.chat_ai.send_message_stream(contents, self._chat_delta_poster(),
+                                                    cancel_event=cancel_ev)
+            cancelled = resp.finish_reason == "CANCELLED"
+            raw_out = privacy.unredact_text((resp.text or "").strip(), mapping)
+            out = clean_markdown(raw_out).strip() or ("(Dihentikan.)" if cancelled else "(Tidak ada jawaban.)")
+            if srcs and not cancelled:
+                ref = "\n\nReferensi: " + ", ".join(srcs)
+                out += ref
+                raw_out += ref
+            post(("chat_answer", out, not cancelled, time.time() - t0, resp.usage, text, cancelled, raw_out))
         except ValueError as e:                     # kesalahan yang bisa dijelaskan
             post(("chat_answer", str(e), False, time.time() - t0, None, text))
         except Exception as e:  # noqa: BLE001
