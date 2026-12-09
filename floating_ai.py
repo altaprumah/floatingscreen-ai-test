@@ -46,7 +46,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.12.0"
+__version__ = "3.12.1"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -83,13 +83,12 @@ DEFAULTS = {
     "hotkey_convert": "<ctrl>+<alt>+c",
     "hotkey_rewrite": "<ctrl>+<alt>+r",
     "hotkey_autoscan": "<ctrl>+<alt>+w",
+    "hotkey_chat": "<ctrl>+<alt>+t",
     "convert_autosave": False,
     "convert_tool": "md",
     "auto_scan_mode": "realtime",
     "auto_scan_delay": 0.5,
     "auto_scan_max": 10,
-    "provider": "auto",
-    "base_url": "",
     "tier": "hemat",
     "tokens_used": 0,
     "rewrite_mode": "parafrase",
@@ -112,7 +111,7 @@ DEFAULTS = {
 
 # Semua kunci hotkey yang bisa diubah pengguna (dipakai untuk validasi jumlah & reset ke default).
 HOTKEY_KEYS = ("hotkey_ask", "hotkey_area", "hotkey_convert", "hotkey_rewrite",
-               "hotkey_autoscan", "hotkey_toggle", "hotkey_mode", "hotkey_quit")
+               "hotkey_autoscan", "hotkey_chat", "hotkey_toggle", "hotkey_mode", "hotkey_quit")
 
 MODES = {
     "direct": ("Direct", (
@@ -398,6 +397,12 @@ def _draw_icon(kind: str, color: str, size: int) -> Image.Image:
             poly((cx + ux * 20 + vx * 8, cy + uy * 20 + vy * 8), (cx + ux * 38 + vx * 8, cy + uy * 38 + vy * 8),
                  (cx + ux * 38 - vx * 8, cy + uy * 38 - vy * 8), (cx + ux * 20 - vx * 8, cy + uy * 20 - vy * 8))
         d.ellipse([(cx - 11) * K, (cy - 11) * K, (cx + 11) * K, (cy + 11) * K], fill=(0, 0, 0, 0))
+    elif kind == "chat":        # balon percakapan
+        d.rounded_rectangle([10 * K, 14 * K, 86 * K, 66 * K], radius=14 * K,
+                            outline=color, width=6 * K)
+        poly((30, 64), (30, 86), (52, 64))
+        for x in (30, 48, 66):
+            d.ellipse([(x - 4) * K, (34) * K, (x + 4) * K, (42) * K], fill=color)
     elif kind == "drop":        # panah turun ke nampan
         line((48, 10), (48, 52), w=10)
         poly((26, 42), (48, 68), (70, 42))
@@ -440,17 +445,10 @@ def screen_key(img: Image.Image) -> str:
 def friendly_error(e: Exception) -> str:
     s = str(e)
     low = s.lower()
-    name = getattr(e, "provider", "") or "penyedia AI"
-    if "NO_PROVIDER" in s:
-        return ("Penyedia AI belum dikenali dari API key yang dipasang.\n"
-                "Buka Pengaturan → Koneksi AI, pilih penyedia secara manual (atau tempel key yang benar).")
-    if "NO_ENDPOINT" in s:
-        return "Alamat server (base URL) kosong. Isi di Pengaturan → Koneksi AI."
-    if "NO_MODEL" in s:
-        return "Model belum dipilih. Pilih tingkat (Hemat/Standar/Tinggi) atau isi nama model di Pengaturan."
+    name = "Gemini"
     if "API_KEY_INVALID" in s or "invalid_api_key" in low or "invalid key" in low \
             or ("api key" in low and "valid" in low) or "unauthorized" in low:
-        return f"API key tidak valid untuk {name}. Periksa lagi di Pengaturan (tombol roda gigi)."
+        return "API key tidak valid untuk Gemini. Periksa lagi di Pengaturan (tombol roda gigi)."
     if "BLOCKED" in s:
         return ("Permintaan diblokir oleh penyedia (kebijakan keamanan).\n"
                 "Ubah isi layar/teks lalu coba lagi.")
@@ -504,10 +502,10 @@ def start_connection_test(spec: dict) -> None:
         known = False
         try:
             c = ai.Client(**spec)
-            next(iter(c.models.list()), None)          # apakah key & endpoint dikenali?
+            next(iter(c.models.list()), None)          # apakah key dikenali Google?
             known = True
             model = c.ping()
-            post(("test_result", True, f"Terhubung ✓ ({c.provider.name} · {model})"))
+            post(("test_result", True, f"Terhubung ✓ ({model})"))
         except Exception as e:  # noqa: BLE001
             log.exception("Tes koneksi gagal")
             msg = friendly_error(e)
@@ -1177,6 +1175,204 @@ class ConverterPanel(tk.Frame):
         self.set_status(self._idle(), MUTED)
 
 
+# ============================== CHAT (kirim file) ==============================
+class ChatPanel(tk.Frame):
+    """Percakapan dengan Gemini, bisa melampirkan file (gambar, PDF, dokumen, teks).
+
+    Berbeda dari tab Tanya AI: di sini kamu mengetik pertanyaan sendiri dan boleh mengirim
+    beberapa file sekaligus. Isi dokumen dibaca lokal lalu dikirim sebagai teks; gambar & PDF
+    dikirim apa adanya agar bisa "dilihat" model.
+    """
+
+    MAX_FILES = 6
+    FILE_CHARS = 24_000          # batas teks per file yang dikirim
+
+    def __init__(self, master, app: "App"):
+        super().__init__(master, bg=BG)
+        self.app = app
+        self.files = []
+
+        self.text = ScrolledText(self, wrap="word", bg=FIELD, fg=FG, relief="flat",
+                                 borderwidth=0, highlightthickness=1, highlightbackground=BORDER,
+                                 padx=px(10), pady=px(8), font=(FONT, 10), height=8)
+        self.text.pack(fill="both", expand=True, padx=px(10), pady=(px(8), 0))
+        self.text.configure(state="disabled")
+        self._style()
+
+        frow = tk.Frame(self, bg=BG)
+        frow.pack(fill="x", padx=px(10), pady=(px(4), 0))
+        self.files_lbl = tk.Label(frow, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w",
+                                  justify="left", wraplength=px(300))
+        self.files_lbl.pack(side="left", fill="x", expand=True)
+        ui.Pill(frow, "Lampirkan", self.pick, kind="secondary", size=8, pady=3, padx=9).pack(
+            side="right")
+
+        box = tk.Frame(self, bg=BG)
+        box.pack(fill="x", padx=px(10), pady=(px(4), 0))
+        self.inp = tk.Text(box, height=3, wrap="word", bg=FIELD, fg=FG, insertbackground=FG,
+                           relief="flat", highlightthickness=1, highlightbackground=BORDER,
+                           highlightcolor=ACCENT, padx=px(8), pady=px(6), font=(FONT, 10))
+        self.inp.pack(fill="x")
+        self.inp.bind("<Control-Return>", lambda e: (self.send(), "break")[1])
+        self.inp.bind("<Return>", self._on_return)
+
+        brow = tk.Frame(self, bg=BG)
+        brow.pack(fill="x", padx=px(10), pady=(px(4), px(8)))
+        self.btn_send = ui.Pill(brow, "Kirim  ▶", self.send, kind="primary", size=10, pady=7)
+        self.btn_send.pack(side="left")
+        ui.Pill(brow, "Bersihkan", self.clear, kind="ghost", size=9, pady=6).pack(
+            side="left", padx=(px(6), 0))
+        self.status = tk.Label(brow, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w",
+                               justify="left", wraplength=px(220))
+        self.status.pack(side="left", padx=px(8), fill="x", expand=True)
+        self.bind("<Configure>", lambda e: self._on_resize(e.width))
+
+        if getattr(app, "dnd", False):
+            try:
+                from tkinterdnd2 import DND_FILES
+                for w in (self, self.text, self.inp):
+                    w.drop_target_register(DND_FILES)
+                    w.dnd_bind("<<Drop>>", self._on_drop)
+            except Exception:  # noqa: BLE001
+                log.exception("Drag & drop chat gagal")
+        self._refresh_files()
+        self._welcome()
+    # ---------- gaya & ukuran ----------
+    def _style(self):
+        size = int(self.app.cfg["font_size"])
+        self.text.tag_configure("me", foreground=ACCENT, font=(FONT, size, "bold"),
+                                spacing1=px(6), spacing3=px(2))
+        self.text.tag_configure("ai", foreground=FG, font=(FONT, size), spacing3=px(6))
+        self.text.tag_configure("sys", foreground=MUTED, font=(FONT, max(8, size - 1)),
+                                spacing3=px(6), lmargin1=px(2))
+
+    def _on_resize(self, width):
+        self.files_lbl.config(wraplength=max(120, width - px(120)))
+        if self.status.winfo_exists():
+            self.status.config(wraplength=max(120, width - px(230)))
+
+    def _on_return(self, e):
+        if e.state & 0x1:            # Shift+Enter = baris baru
+            return None
+        self.send()
+        return "break"
+
+    # ---------- lampiran ----------
+    def _on_drop(self, e):
+        try:
+            paths = list(self.tk.splitlist(e.data))
+        except Exception:  # noqa: BLE001
+            paths = [a or b for a, b in re.findall(r"\{([^}]*)\}|(\S+)", e.data)]
+        self.add_files(paths)
+
+    def pick(self):
+        top = self.winfo_toplevel()
+        top.attributes("-topmost", False)
+        try:
+            paths = filedialog.askopenfilenames(
+                parent=top, title="Lampirkan file",
+                filetypes=[("Yang didukung", cv.DIALOG_PATTERN), ("Semua file", "*.*")])
+        finally:
+            top.attributes("-topmost", True)
+        self.add_files(paths)
+
+    def add_files(self, paths):
+        added, skipped = 0, []
+        for p in paths:
+            path = Path(p)
+            if not path.is_file():
+                continue
+            if path.suffix.lower() not in cv.SUPPORTED:
+                skipped.append(path.name)
+                continue
+            if path in self.files:
+                continue
+            if len(self.files) >= self.MAX_FILES:
+                self.set_status(f"Maksimal {self.MAX_FILES} file sekali kirim.", AMBER)
+                break
+            self.files.append(path)
+            added += 1
+        self._refresh_files()
+        if skipped:
+            self.set_status("Dilewati (jenis tidak didukung): " + ", ".join(skipped[:3]), AMBER)
+        elif added:
+            self.set_status(f"{added} file siap. Tulis pertanyaan lalu Kirim.", GREEN)
+
+    def _refresh_files(self):
+        if not self.files:
+            self.files_lbl.config(text="Belum ada lampiran · gambar, PDF, Word, Excel, teks",
+                                  fg=MUTED)
+            return
+        names = ", ".join(p.name for p in self.files[:3])
+        more = f" +{len(self.files) - 3}" if len(self.files) > 3 else ""
+        self.files_lbl.config(text=f"Lampiran: {names}{more}", fg=ACCENT)
+
+    def clear_files(self):
+        self.files = []
+        self._refresh_files()
+
+    # ---------- percakapan ----------
+    def append(self, role: str, content: str):
+        self.text.configure(state="normal")
+        prefix = {"me": "Kamu: ", "ai": "AI: ", "sys": ""}[role]
+        self.text.insert("end", prefix + content + "\n\n", role)
+        self.text.configure(state="disabled")
+        self.text.see("end")
+
+    def begin(self, question: str, files):
+        self._style()
+        names = ("  [lampiran: " + ", ".join(p.name for p in files) + "]") if files else ""
+        self.append("me", question + names)
+        self.btn_send.config(state="disabled")
+        self.set_status("Memproses…", AMBER)
+
+    def show_answer(self, text: str, ok: bool, elapsed: float, usage=None):
+        self.btn_send.config(state="normal")
+        self.append("ai" if ok else "sys", text)
+        if ok:
+            n = int((usage or {}).get("total") or 0)
+            tok = f" · {ai.fmt_tokens(n)} token" if n else ""
+            self.set_status(f"Selesai · {elapsed:.1f} dtk{tok}", GREEN)
+        else:
+            self.set_status("Gagal", RED)
+
+    def clear(self):
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.configure(state="disabled")
+        self.files = []
+        self._refresh_files()
+        self.app.reset_chat()
+        self._welcome()
+        self.set_status("Percakapan baru.", MUTED)
+
+    def _welcome(self):
+        self.text.configure(state="normal")
+        self.text.insert("end", "Mode Chat\n", "me")
+        self.text.insert("end",
+                         "Tanya apa saja, dan lampirkan file bila perlu (gambar, PDF, Word, "
+                         "PowerPoint, Excel, CSV, JSON, teks). Isi dokumen dibaca di komputermu "
+                         "lalu dikirim sebagai teks; gambar & PDF dikirim apa adanya.\n"
+                         "Enter = kirim · Shift+Enter = baris baru.\n\n", "sys")
+        self.text.configure(state="disabled")
+
+    def set_status(self, msg: str, color=None):
+        self.status.config(text=msg, fg=color or MUTED)
+
+    def transcript(self) -> str:
+        return self.text.get("1.0", "end-1c")
+
+    def send(self):
+        if not self.btn_send.cget("state") == "normal":
+            return
+        text = self.inp.get("1.0", "end").strip()
+        if not text and not self.files:
+            self.set_status("Tulis pertanyaan atau lampirkan file dulu.", AMBER)
+            return
+        self.inp.delete("1.0", "end")
+        self.app.send_chat(text or "Tolong jelaskan isi lampiran ini.", list(self.files))
+
+
 # ============================== TULIS ULANG ==============================
 class RewritePanel(tk.Frame):
     """Parafrase / Humanize: tempel teks, pilih gaya, dapatkan versi tulis ulang."""
@@ -1721,7 +1917,8 @@ class OnboardingDialog:
 class Overlay:
     MIN_W, MIN_H = 380, 420
     DEF_W, DEF_H = 460, 560
-    NAV = (("ai", "Tanya AI", "scan"), ("convert", "Konversi", "convert"), ("rewrite", "Tulis ulang", "rewrite"))
+    NAV = (("ai", "Tanya", "scan"), ("chat", "Chat", "chat"), ("convert", "Konversi", "convert"),
+           ("rewrite", "Tulis ulang", "rewrite"))
 
     def __init__(self, app: "App"):
         self.app = app
@@ -1792,6 +1989,7 @@ class Overlay:
         self.body = tk.Frame(inner, bg=BG)
         self.body.pack(fill="both", expand=True)
         self.ai_view = tk.Frame(self.body, bg=BG)
+        self.chatp = ChatPanel(self.body, self.app)
         self.conv = ConverterPanel(self.body, self.app, icon_photo("drop", MUTED, int(px(26) * 1.4)))
         self.rw = RewritePanel(self.body, self.app)
         self._build_ai(self.ai_view)
@@ -1933,18 +2131,13 @@ class Overlay:
         self.token_lbl.config(text=(f"{engine} · {tok}" if engine else tok))
 
     def engine_label(self) -> str:
-        """Nama pendek penyedia + model aktif, mis. 'Gemini · flash'."""
+        """Nama pendek model aktif, mis. 'Gemini · 3.5-flash-lite'."""
         spec = self.app.ai_spec()
-        prov = spec["provider"]
-        if prov not in ai.PROVIDERS:
-            prov = ai.detect_provider(spec["api_key"], spec["base_url"])
-        p = ai.PROVIDERS.get(prov)
-        model = spec["model"] or (p.model_for(spec["tier"]) if p else "")
+        model = spec["model"] or ai.model_for(spec["tier"])
         short = model.split("/")[-1]
-        for pre in ("gemini-", "gpt-", "claude-"):
-            if short.startswith(pre):
-                short = short[len(pre):]
-        return f"{ai.short_name(prov)} · {short[:14]}" if short else ai.short_name(prov)
+        if short.startswith("gemini-"):
+            short = short[len("gemini-"):]
+        return f"Gemini · {short[:16]}" if short else "Gemini"
 
     def refresh_engine(self):
         self.set_tokens(self.app.tokens_session, int(self.app.cfg["tokens_used"] or 0),
@@ -1978,6 +2171,7 @@ class Overlay:
         self.update_mode()
         self.update_hints()
         self.refresh_engine()
+        self.chatp._style()
         if not self.answer_ready and not self._processing and not self.app.autoscan:
             self.set_text(self.ready_text())
 
@@ -1993,9 +2187,10 @@ class Overlay:
             self.app.stop_autoscan("Auto scan dihentikan (pindah tab).")
         self.view = name
         self.nav.set(name)
-        for v in (self.ai_view, self.conv, self.rw):
+        for v in (self.ai_view, self.chatp, self.conv, self.rw):
             v.pack_forget()
-        target = {"ai": (self.ai_view, 520), "convert": (self.conv, 560), "rewrite": (self.rw, 620)}[name]
+        target = {"ai": (self.ai_view, 520), "chat": (self.chatp, 640),
+                  "convert": (self.conv, 560), "rewrite": (self.rw, 620)}[name]
         target[0].pack(fill="both", expand=True)
         if name != "ai":
             self._cancel_autohide()
@@ -2199,7 +2394,8 @@ class Overlay:
         self.persist()
         return {"visible": self.is_visible(), "view": self.view, "text": self.text.get("1.0", "end-1c"),
                 "answer": self.answer, "ready": self.answer_ready, "status": self.status.cget("text"),
-                "rw_in": self.rw.inp.get("1.0", "end-1c"), "rw_out": self.rw.result}
+                "rw_in": self.rw.inp.get("1.0", "end-1c"), "rw_out": self.rw.result,
+                "chat": self.chatp.transcript(), "chat_in": self.chatp.inp.get("1.0", "end-1c")}
 
     def restore(self, st: dict):
         if st["ready"] or st["answer"]:
@@ -2211,6 +2407,14 @@ class Overlay:
         if st["rw_out"]:
             self.rw.result = st["rw_out"]
             self.rw._set_out(st["rw_out"])
+        if st.get("chat"):
+            self.chatp.text.configure(state="normal")
+            self.chatp.text.delete("1.0", "end")
+            self.chatp.text.insert("1.0", st["chat"])
+            self.chatp.text.configure(state="disabled")
+            self.chatp.text.see("end")
+        if st.get("chat_in"):
+            self.chatp.inp.insert("1.0", st["chat_in"])
         self.show_view(st["view"])
         if st["visible"]:
             self.show()
@@ -2350,41 +2554,23 @@ class SettingsWindow:
         self._check("Tampilkan API key", self.v_show,
                     lambda: self.e_key.config(show="" if self.v_show.get() else "•"))
 
-        # penyedia: deteksi otomatis (dari bentuk key) atau pilih manual
-        prov = cfg["provider"] if cfg["provider"] in ai.PROVIDERS or cfg["provider"] == ai.AUTO else ai.AUTO
-        self.sel_provider = ui.Select(frm, [(k, lbl, "") for k, lbl in ai.provider_choices()],
-                                      value=prov, command=self._on_provider, size=9, pady=7)
-        self.sel_provider.configure(width=px(240))
-        self._add("Penyedia", self.sel_provider)
-        self.detect_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
-                                   wraplength=px(430), justify="left", anchor="w")
-        self._add("", self.detect_lbl)
-
-        self.v_base = tk.StringVar(value=cfg["base_url"] or "")
-        self._add("Base URL (opsional)", self._entry(frm, self.v_base))
-
-        # tingkat biaya: hemat / standar / tinggi -> memilih model otomatis
-        tier = cfg["tier"] if cfg["tier"] in ai.TIERS else "standar"
+        # tingkat biaya: hemat / standar / tinggi -> memilih model Gemini 3.5 otomatis
+        tier = cfg["tier"] if cfg["tier"] in ai.TIERS else "hemat"
         self.seg_tier = ui.Segmented(frm, [(k, v) for k, v in ai.TIERS.items()], tier,
                                      command=self._on_tier, size=9, pady=5)
         self._add("Tingkat biaya", self.seg_tier)
 
-        self.v_model = tk.StringVar(value=cfg["model"] or ai.guess_tier_model(
-            cfg["provider"] if cfg["provider"] in ai.PROVIDERS
-            else ai.detect_provider(cfg.api_key(), cfg["base_url"]), tier))
+        self.v_model = tk.StringVar(value=cfg["model"] or ai.model_for(tier))
         self._add("Model", self._entry(frm, self.v_model))
-        tk.Label(frm, text="Hemat = model termurah/tercepat · Standar = seimbang · Tinggi = paling mampu. "
-                           "Ganti nama model kapan saja bila ingin model tertentu.",
-                 bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(430), justify="left").grid(
-            row=self.row, column=0, columnspan=2, sticky="w")
-        self.row += 1
+        self.tier_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
+                                 wraplength=px(430), justify="left", anchor="w")
+        self._add("", self.tier_lbl)
+        self._update_tier_lbl()
 
         tf = tk.Frame(frm, bg=BG)
         ui.Pill(tf, "Tes koneksi", self._test, kind="secondary", size=9, pady=5).pack(side="left")
-        ui.Pill(tf, "Deteksi otomatis", self._detect, kind="ghost", size=9, pady=5).pack(
-            side="left", padx=(px(6), 0))
         self.test_lbl = tk.Label(tf, text="", bg=BG, fg=MUTED, font=(FONT, 9),
-                                 wraplength=px(280), justify="left")
+                                 wraplength=px(300), justify="left")
         self.test_lbl.pack(side="left", padx=px(10))
         self._add("", tf)
 
@@ -2406,6 +2592,7 @@ class SettingsWindow:
         self.hk = {}
         for key, label in (("hotkey_ask", "Tanya AI (layar penuh)"),
                            ("hotkey_area", "Tanya area layar"),
+                           ("hotkey_chat", "Buka chat (kirim file)"),
                            ("hotkey_convert", "Buka converter file"),
                            ("hotkey_rewrite", "Buka tulis ulang"),
                            ("hotkey_autoscan", "Auto scan (pindai saat menggulir)"),
@@ -2472,7 +2659,6 @@ class SettingsWindow:
         self.row += 1
 
         self._guard_wheel(frm)
-        self._update_detect_lbl()
 
     # ---------- scroll ----------
     def _scroll(self, units: int):
@@ -2532,62 +2718,22 @@ class SettingsWindow:
     def _spec_from_ui(self) -> dict:
         """Setelan AI dari isi jendela (dipakai tes koneksi & simpan)."""
         return {"api_key": self.v_key.get().strip(),
-                "provider": self.sel_provider.get(),
-                "base_url": ai.normalize_base(self.v_base.get()),
                 "tier": self.seg_tier.value,
                 "model": self.v_model.get().strip()}
-
-    def _on_provider(self, key):
-        if self.sel_provider.get() != key:
-            self.sel_provider.set(key)
-        prov = ai.PROVIDERS.get(key)
-        if prov and prov.base:
-            self.v_base.set("")                 # endpoint bawaan: jangan disimpan (lihat normalize_base)
-        self._on_tier(self.seg_tier.value)      # model ikut menyesuaikan penyedia
 
     def _on_tier(self, key):
         if self.seg_tier.value != key:
             self.seg_tier.set(key)
-        prov = self.sel_provider.get()
-        if prov == ai.AUTO:
-            prov = ai.detect_provider(self.v_key.get().strip() or self.app.cfg.api_key(),
-                                      self.v_base.get().strip())
-        if not prov:
-            prov = "gemini"            # bawaan: pakai peta model Gemini
-        model = ai.guess_tier_model(prov, key)
-        if model:
-            self.v_model.set(model)
-        self._update_detect_lbl()
+        self.v_model.set(ai.model_for(key))     # model Gemini 3.5 mengikuti tingkat
+        self._update_tier_lbl()
 
-    def _update_detect_lbl(self):
-        key = self.v_key.get().strip() or self.app.cfg.api_key()
-        base = ai.normalize_base(self.v_base.get())
-        chosen = self.sel_provider.get()
-        found = ai.detect_provider(key, base)
-        if chosen == ai.AUTO:
-            text = (f"Terdeteksi otomatis: {ai.provider_label(found)}" if found else
-                    "Belum dikenali — tempel API key, atau pilih penyedia manual di atas.")
-            color = GREEN if found else MUTED
-        else:
-            text = f"Manual: {ai.provider_label(chosen)}"
-            if found and found != chosen:
-                text += f" · key terlihat seperti {ai.provider_label(found)}"
-            warn = ai.vision_warning(chosen)
-            if warn:
-                text += " · " + warn
-            color = AMBER if (warn or (found and found != chosen)) else GREEN
-        self.detect_lbl.config(text=text, fg=color)
-
-    def _detect(self):
-        key = self.v_key.get().strip() or self.app.cfg.api_key()
-        found = ai.detect_provider(key, ai.normalize_base(self.v_base.get()))
-        if not found:
-            self.detect_lbl.config(
-                text="Belum bisa dikenali. Tempel API key dulu, atau pilih penyedia manual.", fg=AMBER)
-            return
-        self.sel_provider.set(ai.AUTO)
-        self._on_provider(ai.AUTO)
-        self.test_lbl.config(text=f"Penyedia: {ai.provider_label(found)}", fg=GREEN)
+    def _update_tier_lbl(self):
+        key = self.seg_tier.value
+        self.tier_lbl.config(
+            text=f"{ai.tier_label(key)} → {ai.model_for(key)} · "
+                 "Hemat = termurah/tercepat, Standar = seimbang, Tinggi = paling mampu. "
+                 "Nama model boleh diubah manual.",
+            fg=MUTED)
 
     def _refresh_token_lbl(self):
         self.token_lbl.config(text=f"{ai.fmt_tokens(self.app.cfg['tokens_used'])} token")
@@ -2601,12 +2747,11 @@ class SettingsWindow:
 
     def _test(self):
         spec = self._spec_from_ui()
-        if not spec["api_key"] and spec["provider"] != "ollama":
+        if not spec["api_key"]:
             self.set_test(False, "Isi API key dulu.")
             return
         self.test_lbl.config(text="Menguji…", fg=AMBER)
         start_connection_test(spec)
-
     def _pick_theme(self, key: str):
         self.v_theme.set(key)
         for k, sw_ in self.swatches.items():
@@ -2626,29 +2771,14 @@ class SettingsWindow:
             except Exception:  # noqa: BLE001
                 self.err.config(text=f"Hotkey tidak valid: {pretty_hotkey(v)}")
                 return
-        model = self.v_model.get().strip()
+        model = self.v_model.get().strip() or ai.model_for(self.seg_tier.value)
+        self.v_model.set(model)
         spec = self._spec_from_ui()
-        spec["base_url"] = ai.normalize_base(spec["base_url"])
-        if not model:                       # kosong -> pakai model bawaan tingkat terpilih
-            model = ai.guess_tier_model(
-                spec["provider"] if spec["provider"] in ai.PROVIDERS
-                else ai.detect_provider(spec["api_key"], spec["base_url"]), spec["tier"])
-            if not model:
-                self.err.config(text="Nama model tidak boleh kosong.")
-                return
-            self.v_model.set(model)
-        if spec["provider"] == "custom" and not spec["base_url"]:
-            self.err.config(text="Untuk endpoint sendiri, isi Base URL (mis. http://localhost:8080/v1).")
-            return
-        if spec["provider"] not in ai.PROVIDERS and spec["provider"] != ai.AUTO:
-            self.err.config(text="Penyedia tidak dikenal.")
-            return
+        spec["model"] = model
 
         cfg = self.app.cfg
         mode_key = next((k for k, v in MODES.items() if v[0] == self.v_mode.get()), "direct")
         cfg["api_key"] = spec["api_key"]
-        cfg["provider"] = spec["provider"]
-        cfg["base_url"] = spec["base_url"]
         cfg["tier"] = spec["tier"]
         cfg["model"] = model
         cfg["mode"] = mode_key
@@ -2710,6 +2840,9 @@ class App:
         self._overlay_rect = None       # kotak jendela (dinetralkan saat membandingkan frame)
         self._clients = {}              # klien AI dipakai ulang (keep-alive)
         self.answer_cache = {}          # cache jawaban layar identik (hemat kuota)
+        self.chat_ai = None             # percakapan tab Chat (riwayat multi-giliran)
+        self.chat_ai_key = None         # (tier, model, key) pemilik chat_ai
+        self.chat_busy = False
 
         self.update_dialog = None
         self.onboarding = None
@@ -2765,12 +2898,11 @@ class App:
         """Ringkasan setelan AI yang diteruskan ke worker (thread lain tidak menyentuh cfg langsung)."""
         c = self.cfg
         return {"api_key": c.api_key() if key is None else key,
-                "provider": c["provider"], "base_url": c["base_url"],
                 "tier": c["tier"], "model": c["model"]}
 
     def get_client(self, spec: dict):
-        """Klien AI yang dipakai ulang antar-permintaan (koneksi keep-alive = lebih cepat)."""
-        key = (spec["provider"], spec["base_url"], spec["tier"], spec["model"], spec["api_key"][:12])
+        """Klien Gemini yang dipakai ulang antar-permintaan (koneksi keep-alive = lebih cepat)."""
+        key = (spec["tier"], spec["model"], spec["api_key"][:12])
         client = self._clients.get(key)
         if client is None:
             client = ai.Client(**spec)
@@ -2815,6 +2947,7 @@ class App:
         return {
             source["hotkey_ask"]: put("ask"),
             source["hotkey_area"]: put("ask_area"),
+            source["hotkey_chat"]: put("open_chat"),
             source["hotkey_convert"]: put("open_convert"),
             source["hotkey_rewrite"]: put("open_rewrite"),
             source["hotkey_autoscan"]: put("autoscan_toggle"),
@@ -2850,6 +2983,7 @@ class App:
             pystray.MenuItem("Tanya area layar", put("ask_area")),
             pystray.MenuItem("Auto scan (pindai saat menggulir)", put("autoscan_toggle"),
                              checked=lambda item: bool(self.autoscan)),
+            pystray.MenuItem("Chat (kirim file)…", put("open_chat")),
             pystray.MenuItem("Converter file…", put("open_convert")),
             pystray.MenuItem("Tulis ulang (parafrase / humanize)…", put("open_rewrite")),
             pystray.MenuItem("Tampilkan / sembunyikan", put("toggle"), default=True),
@@ -3059,6 +3193,15 @@ class App:
                 self.overlay.show()
             else:
                 trim_memory()
+        elif kind == "open_chat":
+            self.open_chat()
+        elif kind == "chat_answer":
+            self.chat_busy = False
+            usage = ev[4] if len(ev) > 4 else None
+            self.add_tokens(usage)
+            self.overlay.chatp.show_answer(ev[1], ev[2], ev[3], usage)
+            self.overlay.show()
+            self.overlay.show_view("chat")
         elif kind == "open_convert":
             self.open_converter()
         elif kind == "open_rewrite":
@@ -3141,7 +3284,7 @@ class App:
         if self.autoscan:
             return
         spec = self.ai_spec()
-        if not spec["api_key"] and not spec["provider"] == "ollama":
+        if not spec["api_key"]:
             self.overlay.show()
             self.overlay.show_view("ai")
             self.overlay.show_answer("API key belum diisi.\nBuka Pengaturan (tombol roda gigi) untuk mengisinya.",
@@ -3265,7 +3408,7 @@ class App:
         if self.busy:
             return
         key = self.cfg.api_key()
-        if not key and self.cfg["provider"] != "ollama":
+        if not key:
             self.overlay.show()
             self.overlay.show_answer("API key belum diisi.\nBuka Pengaturan (tombol roda gigi) untuk mengisinya.",
                                      False, 0)
@@ -3355,6 +3498,85 @@ class App:
         self.overlay.show()
         self.overlay.show_view("convert")
 
+    # ---------- chat (kirim file) ----------
+    def open_chat(self):
+        self.overlay.show()
+        self.overlay.show_view("chat")
+        self.overlay.chatp.inp.focus_set()
+
+    def reset_chat(self):
+        """Mulai percakapan baru (dipanggil tombol Bersihkan)."""
+        self.chat_ai = None
+        self.chat_ai_key = None
+
+    def send_chat(self, text: str, files):
+        panel = self.overlay.chatp
+        if self.chat_busy:
+            panel.set_status("Masih memproses, tunggu sebentar…", AMBER)
+            return
+        key = self.cfg.api_key()
+        if not key:
+            panel.set_status("API key belum diisi. Buka Pengaturan (tombol roda gigi).", RED)
+            self.open_settings()
+            return
+        self.chat_busy = True
+        panel.begin(text, files)
+        threading.Thread(target=self._chat_worker, daemon=True,
+                         args=(text, [Path(f) for f in files], self.ai_spec())).start()
+
+    def _chat_worker(self, text, files, spec):
+        t0 = time.time()
+        imgs = []
+        try:
+            client = self.get_client(spec)
+            ckey = (spec["tier"], client.model, spec["api_key"][:12])
+            if self.chat_ai is None or self.chat_ai_key != ckey:
+                self.chat_ai, self.chat_ai_key = client.chats.create(model=client.model), ckey
+
+            contents, labels = [text], []
+            for path in files:
+                ext = path.suffix.lower()
+                if ext in cv.IMAGE_EXT:
+                    img = Image.open(path)
+                    img.load()
+                    img.thumbnail((1600, 1600))
+                    rgb = img.convert("RGB")
+                    img.close()
+                    imgs.append(rgb)
+                    labels.append(f"gambar {path.name}")
+                elif ext == ".pdf":
+                    data = path.read_bytes()
+                    if len(data) > cv.AI_MAX_BYTES:
+                        raise ValueError(f"{path.name} terlalu besar (maks ~18 MB).")
+                    contents.append(ai.Part.from_bytes(data, "application/pdf"))
+                    labels.append(f"PDF {path.name}")
+                else:
+                    body = cv.convert_local(path).strip()
+                    if not body:
+                        labels.append(f"{path.name} (kosong)")
+                        continue
+                    if len(body) > ChatPanel.FILE_CHARS:
+                        body = body[:ChatPanel.FILE_CHARS] + "\n… (isi dipotong)"
+                    contents.append(f"--- FILE: {path.name} ---\n{body}\n--- akhir {path.name} ---")
+                    labels.append(path.name)
+            if imgs:
+                contents.extend(imgs)
+            if labels:
+                contents.append("Lampiran yang dikirim: " + "; ".join(labels) + ".")
+
+            resp = self.chat_ai.send_message(contents)
+            out = clean_markdown(resp.text or "").strip() or "(Tidak ada jawaban.)"
+            post(("chat_answer", out, True, time.time() - t0, resp.usage))
+        except ValueError as e:                     # kesalahan yang bisa dijelaskan
+            post(("chat_answer", str(e), False, time.time() - t0, None))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Chat gagal")
+            post(("chat_answer", friendly_error(e), False, time.time() - t0, None))
+        finally:
+            for img in imgs:
+                img.close()                          # lepas gambar dari memori
+            imgs = None
+
     def convert_files(self, tool, paths, options: dict, skipped: int = 0):
         panel = self.overlay.conv
         if self.conv_busy:
@@ -3373,7 +3595,7 @@ class App:
         holder = {}                      # jaga klien AI tetap hidup selama pekerjaan ini
 
         def get_client():
-            if not spec["api_key"] and spec["provider"] != "ollama":
+            if not spec["api_key"]:
                 raise ValueError("Mode AI butuh API key. Isi di Pengaturan (tombol roda gigi).")
             if "c" not in holder:
                 holder["c"] = self.get_client(spec)
@@ -3401,7 +3623,7 @@ class App:
             panel.set_status("Masih memproses, tunggu sebentar…", AMBER)
             return
         key = self.cfg.api_key()
-        if not key and self.cfg["provider"] != "ollama":
+        if not key:
             panel.set_status("API key belum diisi. Buka Pengaturan (tombol roda gigi).", RED)
             self.open_settings()
             return

@@ -305,7 +305,7 @@ def convert_with_ai(client, model: str, path) -> str:
     path = Path(path)
     ext = path.suffix.lower()
     if ext == ".pdf":
-        from gemini import Part
+        from ai import Part
         data = path.read_bytes()
         if len(data) > AI_MAX_BYTES:
             raise ValueError("PDF terlalu besar untuk mode AI (maks sekitar 18 MB). "

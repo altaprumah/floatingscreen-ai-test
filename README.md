@@ -11,7 +11,7 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 ## Fitur
 
 - **Hotkey global** (bawaan `Ctrl+Alt+A`) → screenshot → jawaban AI di jendela melayang
-- **Tampilan modern dan mudah dipakai:** tiga tab yang jelas (Tanya AI, Konversi, Tulis ulang), tombol Scan yang besar, dan mode jawaban berupa tombol pilihan
+- **Tampilan modern dan mudah dipakai:** empat tab yang jelas (**Tanya**, **Chat**, **Konversi**, **Tulis ulang**), tombol Scan yang besar, dan mode jawaban berupa tombol pilihan
 - **Lima tema warna:** Matte Indigo (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua; ganti kapan saja di Pengaturan tanpa restart
 - **Panduan untuk pengguna baru** yang muncul saat pertama kali dibuka, termasuk cara memasang API key
 - **Converter file (seret & lepas) ala iLovePDF:** ke Markdown, ke PDF, gabung PDF, PDF → gambar/teks/Word, pisah, ambil halaman, putar, dan kompres PDF, tanpa perlu membuka website
@@ -20,8 +20,8 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 - **Tanya lanjutan:** ketik pertanyaan susulan di jendela (mis. "jelaskan kenapa"), AI tetap ingat layar tadi
 - **Auto scan saat menggulir** (`Ctrl+Alt+W`): pantau layar otomatis — setiap kali kamu berhenti menggulir, layar dipotret dan dijawab, lalu berlanjut sampai kamu menekan **Stop auto scan** atau `Esc`. Cocok untuk membaca materi panjang atau e-book
 - **Auto scan realtime:** layar dipantau terus-menerus, jadi jawaban langsung dibuat begitu isi layar berubah (soal baru muncul) tanpa perlu menggulir. Pilih mode **Realtime** atau **Saat menggulir** di Pengaturan
-- **Bebas pilih penyedia AI:** Gemini, [OI], Anthropic Claude, OpenRouter, Groq, DeepSeek, Mistral, xAI, **Ollama (lokal)**, atau endpoint sendiri — dideteksi otomatis dari API key, atau pilih manual
-- **Tingkat biaya Hemat / Standar / Tinggi** dan **penghitung token** di jendela, supaya kamu tahu pemakaian API-mu
+- **Tab Chat dengan lampiran file** (baru, terpisah dari scan layar): tanya apa saja sambil melampirkan gambar, PDF, Word, PowerPoint, Excel, CSV, JSON, atau teks — bisa seret & lepas, dan percakapannya bersambung (AI ingat pesan sebelumnya)
+- **Tingkat biaya Hemat / Standar / Tinggi** (Gemini 3.5) dan **penghitung token** di jendela, supaya kamu tahu pemakaian API-mu
 - **Cepat & hemat:** jawaban Gemini tidak memakai mode "berpikir panjang", gambar dikirim 1280×720, koneksi dipakai ulang, dan **layar yang sama tidak dikirim dua kali** (jawaban dari cache, 0 token)
 - **Ramah penyimpanan:** screenshot **tidak pernah ditulis ke disk** — hanya diproses di memori lalu dilepas, jadi tidak memakan ruang penyimpanan
 - **Tiga mode:** Direct (jawaban singkat), Jelaskan (jawaban + alasan), Terjemah (terjemahan teks di layar)
@@ -40,15 +40,13 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 1. Buka halaman [**Releases**](https://github.com/altaprumah/floatingscreen-ai-test/releases) dan unduh `FloatingAI.exe`.
 2. Klik dua kali. **Panduan** empat langkah muncul otomatis saat pertama kali dibuka, dan ikon program muncul di system tray (dekat jam; klik panah `^` jika tersembunyi).
 
-### 2. Pasang API key (sekitar 3 menit)
+### 2. Pasang API key Gemini (sekitar 3 menit)
 
-Program ini memakai API milik akunmu sendiri, dan **tidak harus Gemini**. Cara termudah memakai Gemini (ada free tier):
+Program ini memakai Gemini API milik akun Google-mu sendiri.
 
 1. Buka [Google AI Studio](https://aistudio.google.com/apikey) (tombolnya ada di panduan) dan masuk dengan akun Google.
 2. Pilih **Create API key** (Buat kunci API), pilih atau buat project, lalu salin kuncinya.
-3. Tempel kuncinya di panduan (atau di **Pengaturan → Koneksi AI**), klik **Tes koneksi**, lalu lanjut/simpan.
-
-**Punya key penyedia lain?** Tempel saja — program menebak penyedianya dari bentuk key (mis. `sk-ant-…` = Anthropic, `sk-or-v1-…` = OpenRouter, `gsk_…` = Groq, `AIza…` = Gemini). Kalau tidak terdeteksi, pilih penyedia manual di **Pengaturan → Koneksi AI**, isi **Base URL** bila perlu, lalu **Tes koneksi**. Untuk **Ollama** di komputermu sendiri, API key boleh kosong.
+3. Tempel kuncinya di panduan (atau di **Pengaturan → Koneksi Gemini**), klik **Tes koneksi**, lalu lanjut/simpan.
 
 **Perlu langganan Gemini Plus atau Pro?** Tidak. Langganan Google AI (Plus/Pro/Ultra) hanya berlaku di aplikasi Gemini dan situs AI Studio, sedangkan pemakaian API ditagih terpisah. Jadi langganan itu tidak diperlukan dan juga tidak membuka akses API. Akun yang memenuhi syarat biasanya mendapat free tier (gratis, kuota terbatas). Jika muncul pesan "free tier is not available", akunmu belum mendapat free tier: coba akun Google lain, atau isi kredit lewat bagian Billing di AI Studio (berbayar sesuai pemakaian). Syarat dan harga ditentukan Google dan bisa berubah. Jaga kerahasiaan API key-mu.
 
@@ -58,7 +56,8 @@ Rujukan resmi Google: [penagihan Gemini API](https://ai.google.dev/gemini-api/do
 
 - **Tab Tanya AI:** pilih **Mode jawaban** (Direct, Jelaskan, atau Terjemah), lalu klik **Scan layar** (seluruh layar) atau **Scan area** (pilih bagian tertentu). Jawabannya muncul di bawah; tanya lanjutan lewat kolom di bagian bawah.
 - **Auto scan:** klik **Auto scan saat menggulir** (atau `Ctrl+Alt+W`). Pada mode **Realtime** (bawaan) layar dipantau terus-menerus: begitu isi layar berubah, jawaban langsung muncul tanpa perlu menggulir. Pada mode **Saat menggulir**, pemindaian terjadi setelah kamu berhenti menggulir. Tekan **Stop auto scan** atau `Esc` untuk mengakhiri. Jeda, mode, dan batas pindai diatur di Pengaturan → **Pindai otomatis**.
-- **Penyedia & biaya:** Pengaturan → **Koneksi AI** untuk memilih penyedia, **tingkat biaya** (Hemat/Standar/Tinggi), dan melihat **token terpakai**. Token sesi ini juga tampil di pojok kanan bawah jendela.
+- **Tab Chat:** pilih tab **Chat**, tulis pertanyaan, dan lampirkan file bila perlu (tombol **Lampirkan** atau seret file ke jendela). Enter = kirim, Shift+Enter = baris baru, tombol **Bersihkan** untuk memulai percakapan baru. Cocok untuk membahas materi kuliah, meringkas PDF, atau menanyakan isi slide.
+- **Tingkat & biaya:** Pengaturan → **Koneksi Gemini** untuk memilih **tingkat biaya** (Hemat/Standar/Tinggi) dan melihat **token terpakai**. Token sesi ini juga tampil di pojok kanan bawah jendela.
 - **Tab Konversi:** seret file ke kotak, pilih tujuan di **Ubah ke**, hasilnya tersimpan di samping file asli.
 - **Tab Tulis ulang:** tempel teks, pilih **Parafrase** atau **Humanize**, lalu klik **Tulis ulang**.
 - **Tema warna:** Pengaturan (roda gigi di pojok kanan atas) → Tampilan → pilih Matte Indigo, Putih, Abu-abu, Ungu, atau Biru Tua.
@@ -113,6 +112,7 @@ Syarat pembaruan otomatis: program berupa **`FloatingAI.exe` di Windows** (bukan
 | `Ctrl+Alt+C` | Buka converter file |
 | `Ctrl+Alt+R` | Buka Tulis ulang (teks di clipboard otomatis dimasukkan) |
 | `Ctrl+Alt+W` | Nyalakan / hentikan **auto scan** (pindai layar tiap kali berhenti menggulir) |
+| `Ctrl+Alt+T` | Buka **Chat** (kirim pertanyaan + file) |
 | `Ctrl+Alt+H` | Tampilkan / sembunyikan jendela |
 | `Ctrl+Alt+M` | Ganti mode (Direct → Jelaskan → Terjemah) |
 | `Ctrl+Alt+Q` | Keluar |
@@ -125,7 +125,8 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 - **Screenshot tidak pernah disimpan ke penyimpanan.** Gambar layar hanya ada di memori selama diproses lalu dilepas; tidak ada file gambar sementara di disk. Yang tersimpan di `%APPDATA%\FloatingAI\` hanya `config.json` dan `app.log` (log dibatasi 200 KB × 2 berkas).
 - **Auto scan** memotret layar berulang kali selama sesi aktif (satu permintaan Gemini per pindai). Aktifkan hanya saat kamu memang ingin layar dibaca terus-menerus, dan hentikan dengan **Stop auto scan** atau `Esc`.
 - API key disimpan sebagai **teks biasa** di `%APPDATA%\FloatingAI\config.json`. Jangan membagikan file itu, dan jangan menulis API key langsung di kode.
-- Fitur **Tulis ulang** mengirim teks yang kamu masukkan ke penyedia AI yang kamu pilih.
+- Fitur **Tulis ulang** mengirim teks yang kamu masukkan ke Gemini.
+- Fitur **Chat** mengirim pertanyaanmu; untuk lampiran, **isi dokumen dibaca di komputermu lalu dikirim sebagai teks**, sedangkan **gambar dan PDF dikirim apa adanya**. Jangan lampirkan dokumen rahasia bila tidak ingin isinya dibaca Gemini.
 - Konversi file **lokal** tidak mengirim apa pun ke internet. Konversi **gambar** dan mode **"Pakai AI"** mengirim isi file ke penyedia AI yang kamu pilih.
 - Program tidak mengirim data ke server lain selain penyedia AI (untuk jawaban) dan GitHub (untuk cek dan unduh update, bisa dimatikan di Pengaturan). Pengecekan hanya membaca informasi rilis publik; tidak ada data pribadimu yang dikirim. Bila kamu memakai Ollama lokal, tidak ada data yang keluar dari komputermu.
 

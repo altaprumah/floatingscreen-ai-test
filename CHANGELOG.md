@@ -5,6 +5,15 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.12.1] - 2026-12-09
+### Diubah
+- **Kembali ke Google Gemini saja.** Fitur "deteksi otomatis penyedia" (v3.11.0) dihapus karena banyak cacat: penyedia bisa salah tebak, `base_url` lama tertinggal, dan model tidak cocok dengan endpoint. Pengaturan → **Koneksi Gemini** sekarang hanya berisi API key, tingkat biaya, dan model — sederhana dan tidak bisa salah.
+- **Model mengikuti Gemini 3.5:** Hemat `gemini-3.5-flash-lite`, Standar `gemini-3.5-flash`, Tinggi `gemini-3.5-pro`.
+### Ditambahkan
+- **Tab Chat (kirim file), terpisah dari scan layar.** Ketik pertanyaan dan lampirkan file: gambar, PDF, Word, PowerPoint, Excel, CSV, JSON, atau teks (maks 6 file sekali kirim, bisa seret & lepas). Percakapan bersambung (AI ingat pesan sebelumnya), Enter = kirim, Shift+Enter = baris baru, hotkey `Ctrl+Alt+T`, juga ada di menu tray. Isi dokumen dibaca di komputermu lalu dikirim sebagai teks; gambar & PDF dikirim apa adanya.
+### Diperbaiki
+- **Konverter "Pakai AI" (PDF/gambar → Markdown) rusak sejak v3.11.0** karena modul `Part` hilang. Sekarang berfungsi lagi.
+
 ## [3.12.0] - 2026-12-09
 ### Diperbaiki
 - **Auto scan gagal "Tidak bisa terhubung ke penyedia AI".** Penyebabnya `base_url` yang tersimpan berisi endpoint bawaan penyedia lain, sehingga deteksi penyedia jadi salah (mis. key Gemini dipaksa lewat endpoint [OI]). Kini endpoint bawaan tidak lagi disimpan (`ai.normalize_base`), dan awalan API key diprioritaskan saat mendeteksi penyedia.
