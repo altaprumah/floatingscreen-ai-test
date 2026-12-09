@@ -233,6 +233,190 @@ class Segmented(tk.Canvas):
             self.create_text(x, H / 2, text=label, fill=fg, font=self._font, anchor="w")
 
 
+class Select(tk.Canvas):
+    """Dropdown bertema: kotak membulat + chevron, daftar pilihan dengan sorotan.
+
+    Pengganti ttk.Combobox yang tampilannya polos. Item berbentuk (nilai, label, hint) —
+    hint ditampilkan kecil di bawah label (boleh kosong). get() mengembalikan nilai terpilih.
+    """
+
+    MAX_H = 264          # tinggi maksimum daftar (px logis)
+
+    def __init__(self, parent, items, value=None, command=None, size=10, pady=8, bg=None,
+                 placeholder="Pilih…"):
+        self.items = [(it[0], it[1], it[2] if len(it) > 2 else "") for it in items]
+        self._value = value if value is not None else (self.items[0][0] if self.items else "")
+        self._command = command
+        self._placeholder = placeholder
+        self._hover = self._pressed = False
+        self._enabled = True
+        self._popup = None
+        self._font = tkfont.Font(family=FONT, size=size, weight="bold")
+        self._hint_font = tkfont.Font(family=FONT, size=max(7, size - 2))
+        self._pady = px(pady)
+        h = self._font.metrics("linespace") + 2 * self._pady
+        super().__init__(parent, width=px(150), height=h, bg=bg or parent["bg"],
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self.bind("<Configure>", lambda e: self._draw())
+        self.bind("<Enter>", lambda e: self._set(hover=True))
+        self.bind("<Leave>", lambda e: self._set(hover=False, pressed=False))
+        self.bind("<ButtonPress-1>", lambda e: self._set(pressed=True))
+        self.bind("<ButtonRelease-1>", self._release)
+        self._draw()
+
+    # ---------- nilai ----------
+    def get(self):
+        return self._value
+
+    def label(self) -> str:
+        for v, lab, _h in self.items:
+            if v == self._value:
+                return lab
+        return self._placeholder
+
+    def hint(self) -> str:
+        for v, _l, h in self.items:
+            if v == self._value:
+                return h
+        return ""
+
+    def set(self, value):
+        self._value = value
+        self._draw()
+
+    def configure(self, cnf=None, **kw):
+        cnf = dict(cnf or {}, **kw)
+        if "state" in cnf:
+            self._enabled = str(cnf.pop("state")) != "disabled"
+            super().configure(cursor="hand2" if self._enabled else "arrow")
+            self._draw()
+        if "items" in cnf:
+            self.items = list(cnf.pop("items"))
+            self._draw()
+        if cnf:
+            super().configure(**cnf)
+
+    config = configure
+
+    # ---------- gambar ----------
+    def _set(self, **kw):
+        for k, v in kw.items():
+            setattr(self, "_" + k, v)
+        self._draw()
+
+    def _release(self, e):
+        was = self._pressed
+        self._set(pressed=False)
+        if was and self._enabled and 0 <= e.x <= self.winfo_width() and 0 <= e.y <= self.winfo_height():
+            self._open()
+
+    def _draw(self):
+        self.delete("all")
+        p = theme.cur
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 4 or h < 4:
+            w, h = int(self["width"]), int(self["height"])
+        if not self._enabled:
+            fill, border, fg = p.bg, p.border, p.disabled
+        elif self._hover or self._popup is not None:
+            fill, border, fg = p.surface, p.accent, p.fg
+        else:
+            fill, border, fg = p.field, p.border, p.fg
+        round_rect(self, 1, 1, w - 1, h - 1, px(9), fill=fill, outline=border, width=1)
+        self.create_text(px(11), h / 2, text=self.label(), fill=fg, font=self._font,
+                         anchor="w", width=max(20, w - px(28)))
+        cx, cy = w - px(14), h / 2
+        self.create_polygon(cx - px(4), cy - px(2), cx + px(4), cy - px(2), cx, cy + px(3),
+                            fill=p.muted if self._enabled else p.disabled, outline="")
+
+    # ---------- daftar pilihan ----------
+    def _close(self, _e=None):
+        if self._popup is not None:
+            try:
+                self._popup.destroy()
+            except tk.TclError:
+                pass
+            self._popup = None
+            self._draw()
+
+    def _choose(self, value):
+        changed = value != self._value
+        self._value = value
+        self._close()
+        self._draw()
+        if changed and self._command:
+            self._command(value)
+
+    def _open(self):
+        if not self._enabled:
+            return
+        self._close()
+        p = theme.cur
+        has_hint = any(h for _v, _l, h in self.items)
+        row_h = (self._font.metrics("linespace") + px(10)
+                 + (self._hint_font.metrics("linespace") + px(3) if has_hint else 0))
+        total = len(self.items) * row_h + px(8)
+        view_h = min(total, px(self.MAX_H))
+        w = max(self.winfo_width(), px(200))
+        x, y = self.winfo_rootx(), self.winfo_rooty() + self.winfo_height() + px(4)
+        if y + view_h > self.winfo_screenheight():
+            y = max(0, self.winfo_rooty() - view_h - px(4))
+        top = tk.Toplevel(self)
+        top.overrideredirect(True)
+        top.attributes("-topmost", True)
+        top.geometry(f"{w}x{view_h}+{x}+{y}")
+        top.configure(bg=p.border)
+        self._popup = top
+        inner = tk.Frame(top, bg=p.surface)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        canvas = tk.Canvas(inner, bg=p.surface, highlightthickness=0, bd=0)
+        scroll = total > view_h
+        bar = tk.Scrollbar(inner, orient="vertical", command=canvas.yview) if scroll else None
+        if bar:
+            canvas.configure(yscrollcommand=bar.set)
+            bar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+        box = tk.Frame(canvas, bg=p.surface)
+        canvas.create_window((0, 0), window=box, anchor="nw",
+                             width=w - (px(16) if scroll else px(2)))
+        for value, lab, hint in self.items:
+            self._row(box, p, value, lab, hint)
+        box.update_idletasks()
+        canvas.configure(scrollregion=canvas.bbox("all"))
+        if scroll:
+            canvas.bind_all("<MouseWheel>",
+                            lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+        top.bind("<Escape>", self._close)
+        top.bind("<FocusOut>", self._close)
+        top.focus_force()
+        self._draw()
+
+    def _row(self, parent, p, value, lab, hint):
+        selected = value == self._value
+        row = tk.Frame(parent, bg=p.hover if selected else p.surface, cursor="hand2")
+        row.pack(fill="x")
+        txt = tk.Frame(row, bg=row["bg"])
+        txt.pack(fill="x", padx=px(10), pady=px(5))
+        head = tk.Label(txt, text=lab, bg=row["bg"], fg=p.accent if selected else p.fg,
+                        font=self._font, anchor="w", justify="left")
+        head.pack(fill="x")
+        sub = None
+        if hint:
+            sub = tk.Label(txt, text=hint, bg=row["bg"], fg=p.muted, font=self._hint_font,
+                           anchor="w", justify="left", wraplength=px(320))
+            sub.pack(fill="x")
+        kids = [row, txt, head] + ([sub] if sub else [])
+
+        def paint(bg):
+            for w in kids:
+                w.config(bg=bg)
+
+        for w in kids:
+            w.bind("<Enter>", lambda e: paint(p.hover))
+            w.bind("<Leave>", lambda e: paint(p.hover if selected else p.surface))
+            w.bind("<ButtonRelease-1>", lambda e, v=value: self._choose(v))
+
+
 class ThemeSwatch(tk.Canvas):
     """Kartu pratinjau satu tema; tampil dengan warna tema itu sendiri."""
 

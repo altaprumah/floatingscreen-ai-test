@@ -301,7 +301,7 @@ def convert_local(path) -> str:
 
 
 def convert_with_ai(client, model: str, path) -> str:
-    """PDF dan gambar -> Markdown lewat Gemini."""
+    """PDF dan gambar -> Markdown lewat model AI (penyedia apa pun)."""
     path = Path(path)
     ext = path.suffix.lower()
     if ext == ".pdf":

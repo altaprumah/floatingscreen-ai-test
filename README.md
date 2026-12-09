@@ -4,9 +4,9 @@
 ![License](https://img.shields.io/github/license/altaprumah/floatingscreen-ai-test)
 ![Platform](https://img.shields.io/badge/platform-Windows-blue)
 
-Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot, lalu jawaban Gemini muncul di jendela kecil yang selalu berada di atas.** Cocok untuk membaca, menerjemahkan, dan memahami apa pun yang tampil di layar.
+Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot, lalu jawaban AI muncul di jendela kecil yang selalu berada di atas.** Cocok untuk membaca, menerjemahkan, dan memahami apa pun yang tampil di layar.
 
-*English: a lightweight, hotkey-triggered floating screen assistant for Windows, powered by the Google Gemini API.*
+*English: a lightweight, hotkey-triggered floating screen assistant for Windows, powered by Google Gemini or any other AI provider you prefer.*
 
 ## Fitur
 
@@ -19,6 +19,9 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 - **Pilih area layar** (`Ctrl+Alt+S`): seret mouse untuk memilih bagian layar saja, jadi hasilnya lebih akurat dan lebih cepat
 - **Tanya lanjutan:** ketik pertanyaan susulan di jendela (mis. "jelaskan kenapa"), AI tetap ingat layar tadi
 - **Auto scan saat menggulir** (`Ctrl+Alt+W`): pantau layar otomatis — setiap kali kamu berhenti menggulir, layar dipotret dan dijawab, lalu berlanjut sampai kamu menekan **Stop auto scan** atau `Esc`. Cocok untuk membaca materi panjang atau e-book
+- **Auto scan realtime:** layar dipantau terus-menerus, jadi jawaban langsung dibuat begitu isi layar berubah (soal baru muncul) tanpa perlu menggulir. Pilih mode **Realtime** atau **Saat menggulir** di Pengaturan
+- **Bebas pilih penyedia AI:** Gemini, [OI], Anthropic Claude, OpenRouter, Groq, DeepSeek, Mistral, xAI, **Ollama (lokal)**, atau endpoint sendiri — dideteksi otomatis dari API key, atau pilih manual
+- **Tingkat biaya Hemat / Standar / Tinggi** dan **penghitung token** di jendela, supaya kamu tahu pemakaian API-mu
 - **Ramah penyimpanan:** screenshot **tidak pernah ditulis ke disk** — hanya diproses di memori lalu dilepas, jadi tidak memakan ruang penyimpanan
 - **Tiga mode:** Direct (jawaban singkat), Jelaskan (jawaban + alasan), Terjemah (terjemahan teks di layar)
 - **Jendela nyaman:** bisa digeser dan di-resize, transparan, ukuran font bisa diatur, tombol Salin, auto-sembunyi
@@ -36,13 +39,15 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 1. Buka halaman [**Releases**](https://github.com/altaprumah/floatingscreen-ai-test/releases) dan unduh `FloatingAI.exe`.
 2. Klik dua kali. **Panduan** empat langkah muncul otomatis saat pertama kali dibuka, dan ikon program muncul di system tray (dekat jam; klik panah `^` jika tersembunyi).
 
-### 2. Pasang API key Gemini (sekitar 3 menit)
+### 2. Pasang API key (sekitar 3 menit)
 
-Program ini memakai Gemini API milik akun Google-mu sendiri.
+Program ini memakai API milik akunmu sendiri, dan **tidak harus Gemini**. Cara termudah memakai Gemini (ada free tier):
 
 1. Buka [Google AI Studio](https://aistudio.google.com/apikey) (tombolnya ada di panduan) dan masuk dengan akun Google.
 2. Pilih **Create API key** (Buat kunci API), pilih atau buat project, lalu salin kuncinya.
-3. Tempel kuncinya di panduan (atau di **Pengaturan**), klik **Tes koneksi**, lalu lanjut/simpan.
+3. Tempel kuncinya di panduan (atau di **Pengaturan → Koneksi AI**), klik **Tes koneksi**, lalu lanjut/simpan.
+
+**Punya key penyedia lain?** Tempel saja — program menebak penyedianya dari bentuk key (mis. `sk-ant-…` = Anthropic, `sk-or-v1-…` = OpenRouter, `gsk_…` = Groq, `AIza…` = Gemini). Kalau tidak terdeteksi, pilih penyedia manual di **Pengaturan → Koneksi AI**, isi **Base URL** bila perlu, lalu **Tes koneksi**. Untuk **Ollama** di komputermu sendiri, API key boleh kosong.
 
 **Perlu langganan Gemini Plus atau Pro?** Tidak. Langganan Google AI (Plus/Pro/Ultra) hanya berlaku di aplikasi Gemini dan situs AI Studio, sedangkan pemakaian API ditagih terpisah. Jadi langganan itu tidak diperlukan dan juga tidak membuka akses API. Akun yang memenuhi syarat biasanya mendapat free tier (gratis, kuota terbatas). Jika muncul pesan "free tier is not available", akunmu belum mendapat free tier: coba akun Google lain, atau isi kredit lewat bagian Billing di AI Studio (berbayar sesuai pemakaian). Syarat dan harga ditentukan Google dan bisa berubah. Jaga kerahasiaan API key-mu.
 
@@ -51,7 +56,8 @@ Rujukan resmi Google: [penagihan Gemini API](https://ai.google.dev/gemini-api/do
 ### 3. Pakai
 
 - **Tab Tanya AI:** pilih **Mode jawaban** (Direct, Jelaskan, atau Terjemah), lalu klik **Scan layar** (seluruh layar) atau **Scan area** (pilih bagian tertentu). Jawabannya muncul di bawah; tanya lanjutan lewat kolom di bagian bawah.
-- **Auto scan:** klik **Auto scan saat menggulir** (atau `Ctrl+Alt+W`). Buka jendela lain lalu gulir seperti biasa — tiap kali kamu berhenti menggulir, layar dipotret dan jawabannya muncul. Tekan **Stop auto scan** atau `Esc` untuk mengakhiri. Jeda dan batas pindai diatur di Pengaturan → **Pindai otomatis**.
+- **Auto scan:** klik **Auto scan saat menggulir** (atau `Ctrl+Alt+W`). Pada mode **Realtime** (bawaan) layar dipantau terus-menerus: begitu isi layar berubah, jawaban langsung muncul tanpa perlu menggulir. Pada mode **Saat menggulir**, pemindaian terjadi setelah kamu berhenti menggulir. Tekan **Stop auto scan** atau `Esc` untuk mengakhiri. Jeda, mode, dan batas pindai diatur di Pengaturan → **Pindai otomatis**.
+- **Penyedia & biaya:** Pengaturan → **Koneksi AI** untuk memilih penyedia, **tingkat biaya** (Hemat/Standar/Tinggi), dan melihat **token terpakai**. Token sesi ini juga tampil di pojok kanan bawah jendela.
 - **Tab Konversi:** seret file ke kotak, pilih tujuan di **Ubah ke**, hasilnya tersimpan di samping file asli.
 - **Tab Tulis ulang:** tempel teks, pilih **Parafrase** atau **Humanize**, lalu klik **Tulis ulang**.
 - **Tema warna:** Pengaturan (roda gigi di pojok kanan atas) → Tampilan → pilih Matte Indigo, Putih, Abu-abu, Ungu, atau Biru Tua.
@@ -114,13 +120,13 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 
 ## Privasi dan keamanan
 
-- **Setiap kali kamu menekan hotkey, screenshot (layar utama penuh atau area yang kamu pilih) dikirim ke Google Gemini API.** Pertanyaan lanjutan memakai konteks screenshot yang sama. Jangan gunakan saat ada informasi sensitif di layar (kata sandi, data pribadi, dokumen rahasia).
+- **Setiap kali kamu menekan hotkey, screenshot (layar utama penuh atau area yang kamu pilih) dikirim ke penyedia AI yang kamu pilih** (bawaan: Google Gemini). Pertanyaan lanjutan memakai konteks screenshot yang sama. Jangan gunakan saat ada informasi sensitif di layar (kata sandi, data pribadi, dokumen rahasia).
 - **Screenshot tidak pernah disimpan ke penyimpanan.** Gambar layar hanya ada di memori selama diproses lalu dilepas; tidak ada file gambar sementara di disk. Yang tersimpan di `%APPDATA%\FloatingAI\` hanya `config.json` dan `app.log` (log dibatasi 200 KB × 2 berkas).
 - **Auto scan** memotret layar berulang kali selama sesi aktif (satu permintaan Gemini per pindai). Aktifkan hanya saat kamu memang ingin layar dibaca terus-menerus, dan hentikan dengan **Stop auto scan** atau `Esc`.
 - API key disimpan sebagai **teks biasa** di `%APPDATA%\FloatingAI\config.json`. Jangan membagikan file itu, dan jangan menulis API key langsung di kode.
-- Fitur **Tulis ulang** mengirim teks yang kamu masukkan ke Google Gemini API.
-- Konversi file **lokal** tidak mengirim apa pun ke internet. Konversi **gambar** dan mode **"Pakai AI"** mengirim isi file ke Google Gemini API.
-- Program tidak mengirim data ke server lain selain Google (untuk jawaban) dan GitHub (untuk cek dan unduh update, bisa dimatikan di Pengaturan). Pengecekan hanya membaca informasi rilis publik; tidak ada data pribadimu yang dikirim.
+- Fitur **Tulis ulang** mengirim teks yang kamu masukkan ke penyedia AI yang kamu pilih.
+- Konversi file **lokal** tidak mengirim apa pun ke internet. Konversi **gambar** dan mode **"Pakai AI"** mengirim isi file ke penyedia AI yang kamu pilih.
+- Program tidak mengirim data ke server lain selain penyedia AI (untuk jawaban) dan GitHub (untuk cek dan unduh update, bisa dimatikan di Pengaturan). Pengecekan hanya membaca informasi rilis publik; tidak ada data pribadimu yang dikirim. Bila kamu memakai Ollama lokal, tidak ada data yang keluar dari komputermu.
 
 ## Jalankan dari source
 
@@ -143,7 +149,9 @@ Rilis resmi dibangun otomatis oleh GitHub Actions, lihat [RELEASING.md](RELEASIN
 
 | Masalah | Solusi |
 | --- | --- |
-| Error `403 PERMISSION_DENIED` / "free tier is not available for this project" | Ini pembatasan di akun/project Google milik API key itu, bukan kerusakan program, dan bisa terjadi pada akun tertentu meski key-nya valid. Coba: (1) verifikasi usia akun Google (Info pribadi → tanggal lahir), lalu buat API key baru di [AI Studio](https://aistudio.google.com/apikey); (2) buka halaman Rate Limit di AI Studio, jika project bertanda "Free tier unavailable" akunnya perlu ditinjau Google; (3) pakai akun Google lain, atau aktifkan billing/kredit. Klik **Tes koneksi** di Pengaturan: jika tertulis "API key dikenali Google ✓, tetapi pemanggilan model ditolak", berarti key-nya benar dan masalahnya ada di akses free tier. |
+| Error `403 PERMISSION_DENIED` / "free tier is not available for this project" | Ini pembatasan di akun/project Google milik API key itu, bukan kerusakan program, dan bisa terjadi pada akun tertentu meski key-nya valid. Coba: (1) verifikasi usia akun Google (Info pribadi → tanggal lahir), lalu buat API key baru di [AI Studio](https://aistudio.google.com/apikey); (2) buka halaman Rate Limit di AI Studio, jika project bertanda "Free tier unavailable" akunnya perlu ditinjau Google; (3) pakai akun Google lain, atau aktifkan billing/kredit. Klik **Tes koneksi** di Pengaturan: jika tertulis "API key dikenali ✓, tetapi pemanggilan model ditolak", berarti key-nya benar dan masalahnya ada di akses free tier. |
+| Penyedia tidak terdeteksi / "Penyedia AI belum dikenali" | Buka Pengaturan → **Koneksi AI**, pilih penyedia manual (atau tekan **Deteksi otomatis**), lalu **Tes koneksi**. Untuk endpoint sendiri pilih **Endpoint sendiri** dan isi Base URL (mis. `http://localhost:8080/v1`). |
+| Jawaban "tidak bisa membaca gambar" | Penyedia/model yang dipakai tidak mendukung gambar (mis. Groq, DeepSeek, atau model teks saja). Scan layar dan auto scan butuh model **vision** — ganti model/penyedia di Pengaturan. |
 | Error `404 NOT_FOUND` / model tidak ditemukan | Google sesekali menghentikan model lama. Ganti nama model di Pengaturan, lalu klik **Tes koneksi**. |
 | Hotkey tidak bereaksi | Mungkin bentrok dengan aplikasi lain. Ubah hotkey di Pengaturan. |
 | Windows SmartScreen / antivirus memberi peringatan | `.exe` belum ditandatangani digital, dan program memakai hotkey global sehingga kadang dicurigai. Bandingkan checksum SHA256 di halaman Release, atau jalankan dari source. |

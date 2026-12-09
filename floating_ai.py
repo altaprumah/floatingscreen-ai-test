@@ -38,7 +38,7 @@ from PIL import Image, ImageDraw, ImageFont
 from pynput import keyboard, mouse
 
 import converters as cv
-import gemini
+import ai
 import rewrite as rw
 import changelog
 import theme
@@ -46,7 +46,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.10.0"
+__version__ = "3.11.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -85,8 +85,13 @@ DEFAULTS = {
     "hotkey_autoscan": "<ctrl>+<alt>+w",
     "convert_autosave": False,
     "convert_tool": "md",
-    "auto_scan_delay": 2,
+    "auto_scan_mode": "realtime",
+    "auto_scan_delay": 0.5,
     "auto_scan_max": 10,
+    "provider": "auto",
+    "base_url": "",
+    "tier": "standar",
+    "tokens_used": 0,
     "rewrite_mode": "parafrase",
     "rewrite_style": "standar",
     "rewrite_lang": "auto",
@@ -222,7 +227,15 @@ class Config:
             log.exception("Gagal menyimpan config")
 
     def api_key(self) -> str:
-        return (self.data["api_key"] or "").strip() or os.environ.get("GEMINI_API_KEY", "").strip()
+        """API key dari config, atau dari variabel lingkungan bila config kosong."""
+        key = (self.data["api_key"] or "").strip()
+        if key:
+            return key
+        for name in ("GEMINI_API_KEY", "AI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+            val = os.environ.get(name, "").strip()
+            if val:
+                return val
+        return ""
 
 
 # ============================== UTILITAS ==============================
@@ -421,12 +434,21 @@ def prepare_image(img: Image.Image) -> Image.Image:
 def friendly_error(e: Exception) -> str:
     s = str(e)
     low = s.lower()
-    if "API_KEY_INVALID" in s or ("api key" in low and "valid" in low):
-        return "API key tidak valid. Periksa lagi di Pengaturan (tombol roda gigi)."
+    name = getattr(e, "provider", "") or "penyedia AI"
+    if "NO_PROVIDER" in s:
+        return ("Penyedia AI belum dikenali dari API key yang dipasang.\n"
+                "Buka Pengaturan → Koneksi AI, pilih penyedia secara manual (atau tempel key yang benar).")
+    if "NO_ENDPOINT" in s:
+        return "Alamat server (base URL) kosong. Isi di Pengaturan → Koneksi AI."
+    if "NO_MODEL" in s:
+        return "Model belum dipilih. Pilih tingkat (Hemat/Standar/Tinggi) atau isi nama model di Pengaturan."
+    if "API_KEY_INVALID" in s or "invalid_api_key" in low or "invalid key" in low \
+            or ("api key" in low and "valid" in low) or "unauthorized" in low:
+        return f"API key tidak valid untuk {name}. Periksa lagi di Pengaturan (tombol roda gigi)."
     if "BLOCKED" in s:
-        return ("Gemini memblokir permintaan ini (kebijakan keamanan).\n"
+        return ("Permintaan diblokir oleh penyedia (kebijakan keamanan).\n"
                 "Ubah isi layar/teks lalu coba lagi.")
-    if "PERMISSION_DENIED" in s:
+    if "PERMISSION_DENIED" in s or "insufficient_quota" in low or "billing" in low:
         if "free tier" in low:
             return ("Google menolak: free tier Gemini tidak tersedia untuk project API key ini.\n"
                     "Ini pembatasan pada akun/project Google, bukan kerusakan program. Coba berurutan:\n"
@@ -437,20 +459,23 @@ def friendly_error(e: Exception) -> str:
                     "3. Pakai akun Google lain, atau aktifkan billing/kredit di "
                     "aistudio.google.com/billing")
         m = re.search(r"'message': '([^']+)'", s)
-        return ("Akses ditolak oleh Google (403 PERMISSION_DENIED).\n"
-                "Periksa API key dan izin project di AI Studio.\n"
+        return (f"Akses ditolak oleh {name} (403 PERMISSION_DENIED).\n"
+                "Periksa API key, saldo/kredit, dan izin project.\n"
                 f"Detail: {(m.group(1) if m else s)[:200]}")
-    if "404" in s and "NOT_FOUND" in s:
-        return "Model tidak ditemukan atau sudah tidak tersedia.\nGanti nama model di Pengaturan (tombol roda gigi)."
+    if "404" in s and ("NOT_FOUND" in s or "model" in low):
+        return (f"Model tidak ditemukan di {name}.\n"
+                "Ganti nama model di Pengaturan (tombol roda gigi) atau pilih tingkat lain.")
     if "limit: 0" in low:
         return ("Kuota gratis untuk model ini 0 pada API key-mu (kemungkinan model ini tidak "
-                "termasuk free tier).\nCoba ganti model di Pengaturan (tombol roda gigi).")
-    if "429" in s or "RESOURCE_EXHAUSTED" in s:
-        return "Kuota API habis atau terlalu banyak permintaan.\nTunggu sebentar lalu coba lagi."
+                "termasuk free tier).\nCoba ganti model atau tingkat di Pengaturan.")
+    if "429" in s or "RESOURCE_EXHAUSTED" in s or "rate limit" in low:
+        return f"Kuota/permintaan {name} habis atau terlalu sering.\nTunggu sebentar lalu coba lagi."
     if "503" in s or "UNAVAILABLE" in s or "overloaded" in low:
-        return "Server Gemini sedang sibuk. Coba lagi sebentar lagi."
+        return f"Server {name} sedang sibuk. Coba lagi sebentar lagi."
+    if "does not support image" in low or "image" in low and "not supported" in low:
+        return f"Model di {name} tidak bisa membaca gambar.\nPilih model lain (yang mendukung gambar) di Pengaturan."
     if any(k in low for k in ("connect", "timeout", "resolve", "network", "getaddrinfo")):
-        return "Tidak bisa terhubung ke server Gemini. Periksa koneksi internet."
+        return f"Tidak bisa terhubung ke {name}. Periksa koneksi internet dan base URL."
     return f"Terjadi kesalahan:\n{s[:400]}"
 
 
@@ -463,21 +488,21 @@ API_KEY_NOTE = (
     "bisa berubah. Jaga kerahasiaan API key-mu.")
 
 
-def start_connection_test(key: str, model: str) -> None:
-    """Uji API key di thread terpisah; hasilnya dikirim sebagai kejadian ("test_result", ok, pesan)."""
+def start_connection_test(spec: dict) -> None:
+    """Uji API key & penyedia di thread terpisah; hasilnya dikirim sebagai kejadian ("test_result", ok, pesan)."""
     def run():
         known = False
         try:
-            c = gemini.Client(api_key=key)
-            next(iter(c.models.list()), None)          # apakah key dikenali Google?
+            c = ai.Client(**spec)
+            next(iter(c.models.list()), None)          # apakah key & endpoint dikenali?
             known = True
-            c.models.generate_content(model=model, contents="Balas hanya dengan satu kata: OK")
-            post(("test_result", True, "Terhubung ✓"))
+            model = c.ping()
+            post(("test_result", True, f"Terhubung ✓ ({c.provider.name} · {model})"))
         except Exception as e:  # noqa: BLE001
             log.exception("Tes koneksi gagal")
             msg = friendly_error(e)
             if known:
-                msg = "API key dikenali Google ✓, tetapi pemanggilan model ditolak.\n" + msg
+                msg = "API key dikenali ✓, tetapi pemanggilan model ditolak.\n" + msg
             post(("test_result", False, msg))
     threading.Thread(target=run, daemon=True).start()
 
@@ -633,6 +658,125 @@ class ScrollWatcher:
                     log.exception("Auto scan gagal dijalankan")
 
 
+class ScreenWatcher:
+    """Deteksi perubahan layar secara realtime, tanpa menunggu gulir.
+
+    Tiap `interval` detik layar dipotret kecil (hanya untuk dibandingkan), diperkecil ke 32×32
+    abu-abu, lalu dibandingkan dengan frame sebelumnya. Bila berubah cukup banyak, frame dianggap
+    "baru"; setelah layar tenang selama `settle` detik, on_change(frame) dipanggil **sekali**.
+
+    Area jendela program sendiri (`get_ignore_rect`) dinetralkan supaya jawaban yang muncul tidak
+    memicu pindai baru (mencegah loop). Tidak ada apa pun yang ditulis ke disk.
+    """
+
+    def __init__(self, on_change, interval: float = 0.35, settle: float = 0.5,
+                 threshold: float = 5.0, get_ignore_rect=None):
+        self.on_change = on_change
+        self.interval = max(0.15, float(interval))
+        self.settle = max(0.15, float(settle))
+        self.threshold = float(threshold)
+        self.get_ignore_rect = get_ignore_rect
+        self._thread = None
+        self._stop = threading.Event()
+        self._paused = False
+        self._lock = threading.Lock()
+        self._last_sig = b""
+        self._fired_sig = b""
+        self._pending = None
+        self._changed_at = 0.0
+        self._dirty = False
+
+    # ---------- siklus hidup ----------
+    def start(self):
+        self.stop()
+        self._stop.clear()
+        self._paused = False
+        self._last_sig = self._fired_sig = b""
+        self._pending = None
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        return True
+
+    def stop(self):
+        self._stop.set()
+        self._thread = None
+        self._pending = None
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and not self._stop.is_set()
+
+    def pause(self, flag: bool = True):
+        with self._lock:
+            self._paused = bool(flag)
+            self._pending = None
+            if flag:
+                self._dirty = False
+
+    # ---------- perbandingan frame ----------
+    def _sig(self, img):
+        """Tanda tangan ringan dari layar: 32×32 abu-abu, area jendela program dinetralkan."""
+        from PIL import ImageDraw
+        small = img.resize((32, 32)).convert("L")
+        rect = self.get_ignore_rect() if self.get_ignore_rect else None
+        if rect:
+            w, h = img.size
+            x0, y0, x1, y1 = rect
+            if w > 0 and h > 0:
+                box = [int(max(0, x0) * 32 / w), int(max(0, y0) * 32 / h),
+                       int(min(w, x1) * 32 / w), int(min(h, y1) * 32 / h)]
+                if box[2] > box[0] and box[3] > box[1]:
+                    ImageDraw.Draw(small).rectangle(box, fill=128)
+        return small.tobytes()
+
+    @staticmethod
+    def _diff(a: bytes, b: bytes) -> float:
+        if not a or not b:
+            return 999.0
+        return sum(abs(x - y) for x, y in zip(a, b)) / len(a)
+
+    def _run(self):
+        import mss
+        try:
+            with mss.mss() as sct:
+                while not self._stop.is_set():
+                    t0 = time.monotonic()
+                    try:
+                        shot = sct.grab(sct.monitors[1])
+                        frame = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+                    except Exception:  # noqa: BLE001
+                        time.sleep(0.5)
+                        continue
+                    sig = self._sig(frame)
+                    now = time.monotonic()
+                    moved = self._diff(sig, self._last_sig) if self._last_sig else 999.0
+                    self._last_sig = sig
+                    with self._lock:
+                        paused = self._paused
+                    if moved >= self.threshold:
+                        self._changed_at = now
+                        if paused:
+                            self._dirty = True          # berubah saat memproses: pindai setelah selesai
+                        else:
+                            self._pending = frame          # simpan kandidat terbaru
+                    elif not paused and self._dirty:
+                        self._dirty = False
+                        self._pending = frame
+                        self._changed_at = now
+                    elif self._pending is not None and now - self._changed_at >= self.settle:
+                        fire, self._pending = self._pending, None
+                        if self._diff(sig, self._fired_sig) >= self.threshold:
+                            self._fired_sig = sig
+                            if not paused:
+                                try:
+                                    self.on_change(fire)
+                                except Exception:  # noqa: BLE001
+                                    log.exception("Auto scan realtime gagal dijalankan")
+                    time.sleep(max(0.05, self.interval - (time.monotonic() - t0)))
+        except Exception:  # noqa: BLE001
+            log.exception("Pemantau layar realtime berhenti")
+
+
 # ============================== PILIH AREA ==============================
 class AreaSelector:
     """Layar penuh berisi screenshot beku; seret mouse untuk memilih area."""
@@ -730,13 +874,11 @@ class ConverterPanel(tk.Frame):
 
         row = tk.Frame(self, bg=BG)
         row.pack(fill="x", padx=px(10), pady=(px(2), 0))
-        tk.Label(row, text="Ubah ke:", bg=BG, fg=FG, font=(FONT, 9, "bold")).pack(side="left")
+        tk.Label(row, text="UBAH KE", bg=BG, fg=MUTED, font=(FONT, 8, "bold")).pack(anchor="w")
         cur = cv.TOOLS_BY_KEY.get(app.cfg["convert_tool"], cv.TOOLS[0])
-        self.v_tool = tk.StringVar(value=cur.label)
-        self.cb = ttk.Combobox(row, textvariable=self.v_tool, state="readonly", font=(FONT, 9),
-                               values=[t.label for t in cv.TOOLS], height=14)
-        self.cb.pack(side="left", fill="x", expand=True, padx=(px(8), 0))
-        self.cb.bind("<<ComboboxSelected>>", lambda e: self._on_tool())
+        self.sel = ui.Select(row, [(t.key, t.label, t.hint) for t in cv.TOOLS],
+                             value=cur.key, command=self._on_tool, size=10, pady=9)
+        self.sel.pack(fill="x", pady=(px(3), 0))
 
         self.opts = tk.Frame(self, bg=BG)
         self.opts.pack(fill="x", padx=px(10), pady=(px(2), 0))
@@ -781,9 +923,9 @@ class ConverterPanel(tk.Frame):
 
     # ---------- alat terpilih ----------
     def current_tool(self):
-        return cv.TOOLS_BY_LABEL.get(self.v_tool.get(), cv.TOOLS[0])
+        return cv.TOOLS_BY_KEY.get(self.sel.get(), cv.TOOLS[0])
 
-    def _on_tool(self):
+    def _on_tool(self, key=None):
         t = self.current_tool()
         self.app.cfg["convert_tool"] = t.key
         self.app.cfg.save()
@@ -1034,24 +1176,27 @@ class RewritePanel(tk.Frame):
         tk.Label(top, text="Mode", bg=BG, fg=MUTED, font=(FONT, 8)).pack(anchor="w", pady=(0, px(2)))
         mode_key = c["rewrite_mode"] if c["rewrite_mode"] in rw.MODES else "parafrase"
         self.v_mode = tk.StringVar(value=rw.MODES[mode_key][0])
-        self.v_style = tk.StringVar(value=rw.STYLES.get(c["rewrite_style"], rw.STYLES["standar"])[0])
-        self.v_lang = tk.StringVar(value=rw.LANGS.get(c["rewrite_lang"], rw.LANGS["auto"])[0])
+        style_key = c["rewrite_style"] if c["rewrite_style"] in rw.STYLES else "standar"
+        lang_key = c["rewrite_lang"] if c["rewrite_lang"] in rw.LANGS else "auto"
         self.mode_seg = ui.Segmented(top, [(k, v[0]) for k, v in rw.MODES.items()], mode_key,
                                      command=self._on_mode)
         self.mode_seg.pack(fill="x")
 
         opts = tk.Frame(self, bg=BG)
         opts.pack(fill="x", padx=px(10), pady=(px(6), 0))
-        for col, (label, var, table) in enumerate((("Gaya", self.v_style, rw.STYLES),
-                                                   ("Bahasa hasil", self.v_lang, rw.LANGS))):
+        for col, (label, table, cur_key) in enumerate((("Gaya", rw.STYLES, style_key),
+                                                       ("Bahasa hasil", rw.LANGS, lang_key))):
             fr = tk.Frame(opts, bg=BG)
             fr.grid(row=0, column=col, sticky="ew", padx=(0 if col == 0 else px(6), 0))
             opts.columnconfigure(col, weight=1, uniform="c")
             tk.Label(fr, text=label, bg=BG, fg=MUTED, font=(FONT, 8)).pack(anchor="w")
-            cb = ttk.Combobox(fr, textvariable=var, state="readonly", font=(FONT, 9), width=10,
-                              values=[v[0] for v in table.values()])
-            cb.pack(fill="x")
-            cb.bind("<<ComboboxSelected>>", lambda e: self._on_opts())
+            sel = ui.Select(fr, [(k, v[0], v[1]) for k, v in table.items()], value=cur_key,
+                            command=lambda _v: self._on_opts(), size=9, pady=7)
+            sel.pack(fill="x")
+            if col == 0:
+                self.sel_style = sel
+            else:
+                self.sel_lang = sel
 
         self.hint = tk.Label(self, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w", justify="left",
                              wraplength=px(380))
@@ -1109,8 +1254,8 @@ class RewritePanel(tk.Frame):
         if save:
             c = self.app.cfg
             c["rewrite_mode"] = mode
-            c["rewrite_style"] = rw.label_to_key(rw.STYLES, self.v_style.get(), "standar")
-            c["rewrite_lang"] = rw.label_to_key(rw.LANGS, self.v_lang.get(), "auto")
+            c["rewrite_style"] = self.sel_style.get()
+            c["rewrite_lang"] = self.sel_lang.get()
             c.save()
 
     def set_status(self, msg: str, color: str = None):
@@ -1160,8 +1305,7 @@ class RewritePanel(tk.Frame):
         self._on_opts()
         self.app.rewrite_text(text,
                               rw.label_to_key(rw.MODES, self.v_mode.get(), "parafrase"),
-                              rw.label_to_key(rw.STYLES, self.v_style.get(), "standar"),
-                              rw.label_to_key(rw.LANGS, self.v_lang.get(), "auto"))
+                              self.sel_style.get(), self.sel_lang.get())
 
     def begin(self):
         self.result = ""
@@ -1619,6 +1763,9 @@ class Overlay:
         foot.pack(side="bottom", fill="x")
         self.status = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
         self.status.pack(side="left", padx=px(12), pady=px(4))
+        self.token_lbl = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="e")
+        self.token_lbl.pack(side="right", padx=(0, px(6)))
+        self.set_tokens(0, 0)
         grip = tk.Label(foot, text="◢", bg=BG, fg=MUTED,
                         cursor="size_nw_se" if sys.platform == "win32" else "bottom_right_corner")
         grip.pack(side="right", padx=px(2))
@@ -1758,6 +1905,16 @@ class Overlay:
         self.status.config(text=msg)
         self.dot.itemconfig(self.dot_item, fill={MUTED: GREEN}.get(color, color))
 
+    def set_tokens(self, session: int, total: int):
+        """Tampilkan pemakaian token di footer: sesi ini + akumulasi total."""
+        if session <= 0 and total <= 0:
+            text = "0 token"
+        elif total > session:
+            text = f"{ai.fmt_tokens(session)} token · total {ai.fmt_tokens(total)}"
+        else:
+            text = f"{ai.fmt_tokens(session)} token"
+        self.token_lbl.config(text=text)
+
     def update_mode(self):
         mode = self.app.cfg["mode"]
         self.mode_seg.set(mode)
@@ -1771,8 +1928,9 @@ class Overlay:
 
     def _set_autoscan_hint(self, active: bool):
         if active:
+            how = "gulir atau ubah layar" if self.app.cfg["auto_scan_mode"] != "scroll" else "gulir layar"
             self.autoscan_lbl.config(
-                text="Auto scan aktif: gulir layar, hasil muncul otomatis. Tekan Stop atau Esc untuk berhenti.",
+                text=f"Auto scan aktif: {how}, hasil muncul otomatis. Tekan Stop atau Esc untuk berhenti.",
                 fg=ACCENT)
         else:
             self.autoscan_lbl.config(
@@ -1784,6 +1942,7 @@ class Overlay:
             self.win.attributes("-alpha", float(self.app.cfg["alpha"]))
         self.update_mode()
         self.update_hints()
+        self.set_tokens(self.app.tokens_session, int(self.app.cfg["tokens_used"] or 0))
         if not self.answer_ready and not self._processing and not self.app.autoscan:
             self.set_text(self.ready_text())
 
@@ -1875,17 +2034,23 @@ class Overlay:
         self.append_text(f"\n\n› {question}\n", "q")
         self.set_status("Memproses…", AMBER)
 
-    def append_answer(self, text: str, ok: bool, elapsed: float):
+    def append_answer(self, text: str, ok: bool, elapsed: float, usage=None):
         self._processing = False
         if ok:
             self.answer, self.answer_ready = text, True
             self.append_text(text, "a")
-            self.set_status(f"Selesai · {elapsed:.1f} dtk", GREEN)
+            self.set_status(f"Selesai · {elapsed:.1f} dtk" + self._tok(usage), GREEN)
             if self.app.cfg["auto_copy"]:
                 self.copy_answer(silent=True)
         else:
             self.append_text(text, "err")
             self.set_status("Gagal", RED)
+
+    @staticmethod
+    def _tok(usage) -> str:
+        """Potongan status berisi token, mis. ' · 1.2k token'."""
+        n = int((usage or {}).get("total") or 0)
+        return f" · {ai.fmt_tokens(n)} token" if n else ""
 
     # ---------- proses & jawaban ----------
     def begin_processing(self):
@@ -1901,7 +2066,7 @@ class Overlay:
         self.set_text("Memproses layar" + "." * (n % 4), MUTED)
         self._dots_job = self.win.after(350, self._tick, n + 1)
 
-    def show_answer(self, text: str, ok: bool, elapsed: float):
+    def show_answer(self, text: str, ok: bool, elapsed: float, usage=None):
         self.show_view("ai")
         self._processing = False
         if self._dots_job:
@@ -1909,7 +2074,7 @@ class Overlay:
         if ok:
             self.answer, self.answer_ready = text, True
             self.set_text(text)
-            self.set_status(f"Selesai · {elapsed:.1f} dtk", GREEN)
+            self.set_status(f"Selesai · {elapsed:.1f} dtk" + self._tok(usage), GREEN)
             if self.app.cfg["auto_copy"]:
                 self.copy_answer(silent=True)
             self._arm_autohide()
@@ -1942,10 +2107,12 @@ class Overlay:
         self.btn_autoscan.config(text="Stop auto scan", kind="primary")
         self._set_autoscan_hint(True)
         self.show_view("ai")
-        self.set_text("Auto scan aktif.\n\n"
-                      "Buka jendela lain (browser, PDF, materi kuliah) lalu gulir seperti biasa. Setiap kali "
-                      "kamu berhenti menggulir, layar dipotret dan jawabannya muncul di sini — bergantian "
-                      "dengan aktivitasmu.\n\n"
+        realtime = self.app.cfg["auto_scan_mode"] != "scroll"
+        how = ("Layar dipantau terus-menerus: begitu isinya berubah (soal baru muncul), jawaban langsung "
+               "dibuat tanpa perlu menggulir atau menekan apa pun."
+               if realtime else
+               "Setiap kali kamu berhenti menggulir, layar dipotret dan dijawab otomatis.")
+        self.set_text("Auto scan aktif.\n\n" + how + "\n\n"
                       "Tekan Stop (atau Esc) kapan saja untuk mengakhiri.")
         self.set_status("Auto scan aktif", GREEN)
 
@@ -1956,18 +2123,18 @@ class Overlay:
             self.set_text("")
         self.set_status(f"Memindai layar #{n}…", AMBER)
 
-    def append_autoscan(self, n: int, text: str, ok: bool, elapsed: float):
+    def append_autoscan(self, n: int, text: str, ok: bool, elapsed: float, usage=None):
         self._processing = False
         head = f"— Pindai #{n} · {time.strftime('%H:%M:%S')} —"
         if not ok:
             self.append_text(f"\n\n{head}\n{text}", "err")
-            self.set_status(f"Pindai #{n} gagal · menunggu gulir berikutnya…", RED)
+            self.set_status(f"Pindai #{n} gagal · menunggu perubahan berikutnya…", RED)
             return
         block = f"{head}\n{text}"
         self.answer = (f"{self.answer}\n\n{block}" if self.answer else block).strip()
         self.answer_ready = True
         self.append_text(("\n\n" if n > 1 else "") + block, "a")
-        self.set_status(f"Pindai #{n} selesai · {elapsed:.1f} dtk", GREEN)
+        self.set_status(f"Pindai #{n} selesai · {elapsed:.1f} dtk" + self._tok(usage), GREEN)
         if self.app.cfg["auto_copy"]:
             self.copy_answer(silent=True)
 
@@ -2136,25 +2303,58 @@ class SettingsWindow:
         self.row = 0
 
         # --- Koneksi ---
-        self._section("KONEKSI GEMINI")
+        self._section("KONEKSI AI")
         self.v_key = tk.StringVar(value=cfg["api_key"] or "")
         self.e_key = self._entry(frm, self.v_key, show="•")
         self._add("API key", self.e_key)
         self.v_show = tk.BooleanVar(value=False)
         self._check("Tampilkan API key", self.v_show,
                     lambda: self.e_key.config(show="" if self.v_show.get() else "•"))
-        hint = "Belum diisi? Pakai variabel GEMINI_API_KEY jika ada. Buat key: aistudio.google.com/apikey"
-        tk.Label(frm, text=hint, bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(430),
-                 justify="left").grid(row=self.row, column=0, columnspan=2, sticky="w")
-        self.row += 1
+
+        # penyedia: deteksi otomatis (dari bentuk key) atau pilih manual
+        prov = cfg["provider"] if cfg["provider"] in ai.PROVIDERS or cfg["provider"] == ai.AUTO else ai.AUTO
+        self.sel_provider = ui.Select(frm, [(k, lbl, "") for k, lbl in ai.provider_choices()],
+                                      value=prov, command=self._on_provider, size=9, pady=7)
+        self.sel_provider.configure(width=px(240))
+        self._add("Penyedia", self.sel_provider)
+        self.detect_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
+                                   wraplength=px(430), justify="left", anchor="w")
+        self._add("", self.detect_lbl)
+
+        self.v_base = tk.StringVar(value=cfg["base_url"] or "")
+        self._add("Base URL (opsional)", self._entry(frm, self.v_base))
+
+        # tingkat biaya: hemat / standar / tinggi -> memilih model otomatis
+        tier = cfg["tier"] if cfg["tier"] in ai.TIERS else "standar"
+        self.seg_tier = ui.Segmented(frm, [(k, v) for k, v in ai.TIERS.items()], tier,
+                                     command=self._on_tier, size=9, pady=5)
+        self._add("Tingkat biaya", self.seg_tier)
+
         self.v_model = tk.StringVar(value=cfg["model"])
         self._add("Model", self._entry(frm, self.v_model))
+        tk.Label(frm, text="Hemat = model termurah/tercepat · Standar = seimbang · Tinggi = paling mampu. "
+                           "Ganti nama model kapan saja bila ingin model tertentu.",
+                 bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(430), justify="left").grid(
+            row=self.row, column=0, columnspan=2, sticky="w")
+        self.row += 1
+
         tf = tk.Frame(frm, bg=BG)
         ui.Pill(tf, "Tes koneksi", self._test, kind="secondary", size=9, pady=5).pack(side="left")
+        ui.Pill(tf, "Deteksi otomatis", self._detect, kind="ghost", size=9, pady=5).pack(
+            side="left", padx=(px(6), 0))
         self.test_lbl = tk.Label(tf, text="", bg=BG, fg=MUTED, font=(FONT, 9),
-                                 wraplength=px(300), justify="left")
+                                 wraplength=px(280), justify="left")
         self.test_lbl.pack(side="left", padx=px(10))
         self._add("", tf)
+
+        tkf = tk.Frame(frm, bg=BG)
+        self.token_lbl = tk.Label(tkf, text="", bg=BG, fg=FG, font=(FONT, 9, "bold"))
+        self.token_lbl.pack(side="left")
+        ui.Pill(tkf, "Reset", self._reset_tokens, kind="ghost", size=8, pady=3, padx=8).pack(
+            side="left", padx=(px(8), 0))
+        self._add("Token terpakai", tkf)
+        self._refresh_token_lbl()
+
         self.v_mode = tk.StringVar(value=MODES[cfg["mode"]][0])
         seg = ui.Segmented(frm, [(k, MODES[k][0]) for k in MODES], cfg["mode"],
                            command=lambda k: self.v_mode.set(MODES[k][0]), size=10, pady=5)
@@ -2175,12 +2375,19 @@ class SettingsWindow:
 
         # --- Auto scan ---
         self._section("PINDAI OTOMATIS (AUTO SCAN)")
-        self.v_scan_delay = tk.IntVar(value=int(cfg["auto_scan_delay"]))
-        self._add("Jeda setelah berhenti menggulir (detik)", self._spin(self.v_scan_delay, 1, 10))
+        self.seg_scan = ui.Segmented(
+            frm, [("realtime", "Realtime"), ("scroll", "Saat menggulir")],
+            cfg["auto_scan_mode"] if cfg["auto_scan_mode"] in ("realtime", "scroll") else "realtime",
+            size=9, pady=5)
+        self._add("Mode pindai", self.seg_scan)
+        self.v_scan_delay = tk.DoubleVar(value=float(cfg["auto_scan_delay"] or 0.5))
+        self._add("Jeda sebelum memindai (detik)", self._spin_float(self.v_scan_delay, 0.2, 10.0))
         self.v_scan_max = tk.IntVar(value=int(cfg["auto_scan_max"]))
         self._add("Batas pindai per sesi (0 = tanpa batas)", self._spin(self.v_scan_max, 0, 50))
-        tk.Label(frm, text="Auto scan memotret layar setiap kali kamu berhenti menggulir, lalu bertanya ke "
-                           "Gemini. Screenshot hanya diproses di memori dan tidak pernah disimpan ke disk.",
+        tk.Label(frm, text="Realtime: layar dipantau terus-menerus, jadi jawaban langsung dibuat begitu "
+                           "isi layar berubah (soal baru muncul) tanpa perlu menggulir. Saat menggulir: "
+                           "hanya memindai setelah kamu berhenti menggulir. Area jendela program diabaikan "
+                           "agar tidak memicu pindai berulang. Screenshot hanya di memori, tidak ke disk.",
                  bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(430), justify="left").grid(
             row=self.row, column=0, columnspan=2, sticky="w")
         self.row += 1
@@ -2224,6 +2431,7 @@ class SettingsWindow:
         self.row += 1
 
         self._guard_wheel(frm)
+        self._update_detect_lbl()
 
     # ---------- scroll ----------
     def _scroll(self, units: int):
@@ -2265,6 +2473,13 @@ class SettingsWindow:
                           fg=FG, buttonbackground=BAR, relief="flat", insertbackground=FG,
                           highlightthickness=1, highlightbackground=BAR, font=(FONT, 10))
 
+    def _spin_float(self, var, lo, hi):
+        """Spinbox desimal (mis. jeda 0.2–10.0 detik)."""
+        return tk.Spinbox(self.frm, from_=lo, to=hi, increment=0.1, format="%.1f",
+                          textvariable=var, width=6, bg=FIELD, fg=FG, buttonbackground=BAR,
+                          relief="flat", insertbackground=FG, highlightthickness=1,
+                          highlightbackground=BAR, font=(FONT, 10))
+
     def _check(self, text, var, cmd=None):
         cb = tk.Checkbutton(self.frm, highlightthickness=0, bd=0, text=text, variable=var, command=cmd, bg=BG, fg=FG,
                             selectcolor=FIELD, activebackground=BG, activeforeground=FG,
@@ -2273,14 +2488,83 @@ class SettingsWindow:
         self.row += 1
 
     # ---------- aksi ----------
+    def _spec_from_ui(self) -> dict:
+        """Setelan AI dari isi jendela (dipakai tes koneksi & simpan)."""
+        return {"api_key": self.v_key.get().strip(),
+                "provider": self.sel_provider.get(),
+                "base_url": self.v_base.get().strip(),
+                "tier": self.seg_tier.value,
+                "model": self.v_model.get().strip()}
+
+    def _on_provider(self, key):
+        if self.sel_provider.get() != key:
+            self.sel_provider.set(key)
+        prov = ai.PROVIDERS.get(key)
+        if prov and prov.base:
+            self.v_base.set(prov.base)          # samakan endpoint dengan penyedia terpilih
+        self._on_tier(self.seg_tier.value)      # model ikut menyesuaikan penyedia
+
+    def _on_tier(self, key):
+        if self.seg_tier.value != key:
+            self.seg_tier.set(key)
+        prov = self.sel_provider.get()
+        if prov == ai.AUTO:
+            prov = ai.detect_provider(self.v_key.get().strip() or self.app.cfg.api_key(),
+                                      self.v_base.get().strip())
+        if not prov:
+            prov = "gemini"            # bawaan: pakai peta model Gemini
+        model = ai.guess_tier_model(prov, key)
+        if model:
+            self.v_model.set(model)
+        self._update_detect_lbl()
+
+    def _update_detect_lbl(self):
+        key = self.v_key.get().strip() or self.app.cfg.api_key()
+        base = self.v_base.get().strip()
+        chosen = self.sel_provider.get()
+        found = ai.detect_provider(key, base)
+        if chosen == ai.AUTO:
+            text = (f"Terdeteksi otomatis: {ai.provider_label(found)}" if found else
+                    "Belum dikenali — tempel API key, atau pilih penyedia manual di atas.")
+            color = GREEN if found else MUTED
+        else:
+            text = f"Manual: {ai.provider_label(chosen)}"
+            if found and found != chosen:
+                text += f" · key terlihat seperti {ai.provider_label(found)}"
+            warn = ai.vision_warning(chosen)
+            if warn:
+                text += " · " + warn
+            color = AMBER if (warn or (found and found != chosen)) else GREEN
+        self.detect_lbl.config(text=text, fg=color)
+
+    def _detect(self):
+        key = self.v_key.get().strip() or self.app.cfg.api_key()
+        found = ai.detect_provider(key, self.v_base.get().strip())
+        if not found:
+            self.detect_lbl.config(
+                text="Belum bisa dikenali. Tempel API key dulu, atau pilih penyedia manual.", fg=AMBER)
+            return
+        self.sel_provider.set(ai.AUTO)
+        self._on_provider(ai.AUTO)
+        self.test_lbl.config(text=f"Penyedia: {ai.provider_label(found)}", fg=GREEN)
+
+    def _refresh_token_lbl(self):
+        self.token_lbl.config(text=f"{ai.fmt_tokens(self.app.cfg['tokens_used'])} token")
+
+    def _reset_tokens(self):
+        self.app.cfg["tokens_used"] = 0
+        self.app.cfg.save()
+        self.app.tokens_session = 0
+        self._refresh_token_lbl()
+        self.app.overlay.set_tokens(0, 0)
+
     def _test(self):
-        key = self.v_key.get().strip() or os.environ.get("GEMINI_API_KEY", "").strip()
-        model = self.v_model.get().strip()
-        if not key:
+        spec = self._spec_from_ui()
+        if not spec["api_key"] and spec["provider"] != "ollama":
             self.set_test(False, "Isi API key dulu.")
             return
         self.test_lbl.config(text="Menguji…", fg=AMBER)
-        start_connection_test(key, model)
+        start_connection_test(spec)
 
     def _pick_theme(self, key: str):
         self.v_theme.set(key)
@@ -2305,18 +2589,29 @@ class SettingsWindow:
         if not model:
             self.err.config(text="Nama model tidak boleh kosong.")
             return
+        spec = self._spec_from_ui()
+        if spec["provider"] == "custom" and not spec["base_url"]:
+            self.err.config(text="Untuk endpoint sendiri, isi Base URL (mis. http://localhost:8080/v1).")
+            return
+        if spec["provider"] not in ai.PROVIDERS and spec["provider"] != ai.AUTO:
+            self.err.config(text="Penyedia tidak dikenal.")
+            return
 
         cfg = self.app.cfg
         mode_key = next((k for k, v in MODES.items() if v[0] == self.v_mode.get()), "direct")
-        cfg["api_key"] = self.v_key.get().strip()
+        cfg["api_key"] = spec["api_key"]
+        cfg["provider"] = spec["provider"]
+        cfg["base_url"] = spec["base_url"]
+        cfg["tier"] = spec["tier"]
         cfg["model"] = model
         cfg["mode"] = mode_key
         cfg["alpha"] = round(float(self.v_alpha.get()), 2)
         try:
             cfg["font_size"] = max(8, min(24, int(self.v_font.get())))
             cfg["auto_hide_seconds"] = max(0, int(self.v_hide.get()))
-            cfg["auto_scan_delay"] = max(1, min(10, int(self.v_scan_delay.get())))
+            cfg["auto_scan_delay"] = max(0.2, min(10.0, round(float(self.v_scan_delay.get()), 1)))
             cfg["auto_scan_max"] = max(0, min(50, int(self.v_scan_max.get())))
+            cfg["auto_scan_mode"] = self.seg_scan.value
         except (tk.TclError, ValueError):
             self.err.config(text="Ukuran font, auto-sembunyi, jeda, dan batas auto scan harus berupa angka.")
             return
@@ -2363,7 +2658,10 @@ class App:
         self.chat = None
         self.autoscan = False           # sesi auto scan sedang berjalan?
         self.autoscan_count = 0         # jumlah pindai pada sesi ini
-        self.scroll_watcher = None      # ScrollWatcher aktif (hanya saat auto scan)
+        self.watcher = None      # pemantau aktif: ScrollWatcher (mode gulir) atau ScreenWatcher (realtime)
+        self.tokens_session = 0         # token terpakai sejak program dibuka
+        self._overlay_rect = None       # kotak jendela (dinetralkan saat membandingkan frame)
+
         self.update_dialog = None
         self.onboarding = None
         self.changelog_win = None
@@ -2412,6 +2710,37 @@ class App:
         self.root.option_add("*TCombobox*Listbox.foreground", FG)
         self.root.option_add("*TCombobox*Listbox.selectBackground", ACCENT)
         self.root.option_add("*TCombobox*Listbox.selectForeground", ON_ACCENT)
+
+    # ---------- konteks AI & token ----------
+    def ai_spec(self, key=None) -> dict:
+        """Ringkasan setelan AI yang diteruskan ke worker (thread lain tidak menyentuh cfg langsung)."""
+        c = self.cfg
+        return {"api_key": c.api_key() if key is None else key,
+                "provider": c["provider"], "base_url": c["base_url"],
+                "tier": c["tier"], "model": c["model"]}
+
+    def add_tokens(self, usage):
+        """Tambahkan pemakaian token ke penghitung sesi & total, lalu perbarui tampilan."""
+        if not usage:
+            return
+        n = int(usage.get("total") or 0)
+        if n <= 0:
+            return
+        self.tokens_session += n
+        self.cfg["tokens_used"] = int(self.cfg["tokens_used"] or 0) + n
+        self.overlay.set_tokens(self.tokens_session, self.cfg["tokens_used"])
+
+    def _refresh_overlay_rect(self):
+        """Simpan kotak jendela (koordinat layar) agar pemantau realtime mengabaikan area itu."""
+        try:
+            w = self.overlay.win
+            if not self.overlay.is_visible():
+                self._overlay_rect = None
+                return
+            x, y = w.winfo_rootx(), w.winfo_rooty()
+            self._overlay_rect = (x, y, x + w.winfo_width(), y + w.winfo_height())
+        except Exception:  # noqa: BLE001
+            self._overlay_rect = None
 
     # ---------- hotkey ----------
     def _hotkey_mapping(self, source) -> dict:
@@ -2631,6 +2960,8 @@ class App:
     # ---------- loop event ----------
     def poll(self):
         """Ambil kejadian dari thread lain. Rapat saat ada aktivitas, jarang saat benar-benar diam."""
+        if self.autoscan:
+            self._refresh_overlay_rect()
         try:
             while True:
                 self.handle(events.get_nowait())
@@ -2651,12 +2982,13 @@ class App:
         elif kind == "autoscan_toggle":
             self.toggle_autoscan()
         elif kind == "autoscan_trigger":
-            self._autoscan_capture()
+            self._autoscan_capture(ev[1] if len(ev) > 1 else None)
         elif kind == "autoscan_answer":
             self.busy = False
-            if self.scroll_watcher is not None:
-                self.scroll_watcher.pause(False)
-            self.overlay.append_autoscan(ev[1], ev[2], ev[3], ev[4])
+            if self.watcher is not None:
+                self.watcher.pause(False)
+            self.add_tokens(ev[5] if len(ev) > 5 else None)
+            self.overlay.append_autoscan(ev[1], ev[2], ev[3], ev[4], ev[5] if len(ev) > 5 else None)
             if self.autoscan:
                 self.overlay.show()
             else:
@@ -2679,21 +3011,28 @@ class App:
             self.busy = False
             if len(ev) > 4:
                 self.chat = ev[4]
-            self.overlay.show_answer(ev[1], ev[2], ev[3])
+            usage = ev[5] if len(ev) > 5 else None
+            self.add_tokens(usage)
+            self.overlay.show_answer(ev[1], ev[2], ev[3], usage)
             self.overlay.show()
         elif kind == "followup_answer":
             self.busy = False
-            self.overlay.append_answer(*ev[1:])
+            usage = ev[4] if len(ev) > 4 else None
+            self.add_tokens(usage)
+            self.overlay.append_answer(ev[1], ev[2], ev[3], usage)
             self.overlay.show()
         elif kind == "rewrite_progress":
             self.overlay.rw.set_progress(ev[1], ev[2])
         elif kind == "rewrite_result":
             self.rw_busy = False
-            self.overlay.rw.show_result(*ev[1:])
+            usage = ev[6] if len(ev) > 6 else None
+            self.add_tokens(usage)
+            self.overlay.rw.show_result(*ev[1:6])
             self.overlay.show()
             self.overlay.show_view("rewrite")
         elif kind == "convert_result":
             self.conv_busy = False
+            self.add_tokens(ev[3] if len(ev) > 3 else None)
             self.overlay.conv.show_results(ev[1], ev[2])
             self.overlay.show()
             self.overlay.show_view("convert")
@@ -2735,8 +3074,8 @@ class App:
     def start_autoscan(self):
         if self.autoscan:
             return
-        key = self.cfg.api_key()
-        if not key:
+        spec = self.ai_spec()
+        if not spec["api_key"] and not spec["provider"] == "ollama":
             self.overlay.show()
             self.overlay.show_view("ai")
             self.overlay.show_answer("API key belum diisi.\nBuka Pengaturan (tombol roda gigi) untuk mengisinya.",
@@ -2749,12 +3088,19 @@ class App:
             return
         self.autoscan, self.autoscan_count = True, 0
         self.chat = None                       # tiap pindai berdiri sendiri (tidak menumpuk riwayat)
-        self.scroll_watcher = ScrollWatcher(on_idle=lambda: post(("autoscan_trigger",)),
-                                            delay=float(self.cfg["auto_scan_delay"]))
-        if not self.scroll_watcher.start():
-            self.autoscan, self.scroll_watcher = False, None
+        mode = self.cfg["auto_scan_mode"]
+        if mode == "scroll":
+            self.watcher = ScrollWatcher(on_idle=lambda: post(("autoscan_trigger", None)),
+                                         delay=float(self.cfg["auto_scan_delay"]))
+        else:
+            self.watcher = ScreenWatcher(on_change=lambda frame: post(("autoscan_trigger", frame)),
+                                         interval=0.35,
+                                         settle=float(self.cfg["auto_scan_delay"]),
+                                         get_ignore_rect=lambda: self._overlay_rect)
+        if not self.watcher.start():
+            self.autoscan, self.watcher = False, None
             self.overlay.show()
-            self.overlay.set_status("Pemantau gulir gagal dijalankan di sistem ini.", RED)
+            self.overlay.set_status("Pemantau layar gagal dijalankan di sistem ini.", RED)
             return
         self.overlay.show()
         self.overlay.begin_autoscan_session()
@@ -2766,9 +3112,9 @@ class App:
     def stop_autoscan(self, reason: str = "Auto scan dihentikan."):
         was = self.autoscan
         self.autoscan = False
-        if self.scroll_watcher is not None:
-            self.scroll_watcher.stop()
-            self.scroll_watcher = None
+        if self.watcher is not None:
+            self.watcher.stop()
+            self.watcher = None
         if was:
             self.overlay.end_autoscan_session(reason)
         trim_memory()                          # gambar sesi langsung dilepas dari memori
@@ -2777,8 +3123,8 @@ class App:
         except Exception:  # noqa: BLE001
             pass
 
-    def _autoscan_capture(self):
-        """Dipicu ScrollWatcher setelah pengguna berhenti menggulir: potret layar lalu tanya AI."""
+    def _autoscan_capture(self, frame=None):
+        """Dipicu pemantau (layar berubah / selesai menggulir): potret layar lalu tanya AI."""
         if not self.autoscan or self.busy:
             return
         limit = int(self.cfg["auto_scan_max"] or 0)
@@ -2786,20 +3132,24 @@ class App:
             self.stop_autoscan(f"Auto scan selesai: batas {limit} pindai per sesi tercapai.")
             return
         self.busy = True
-        if self.scroll_watcher is not None:
-            self.scroll_watcher.pause(True)     # gulir selama proses tidak dihitung
-        self.overlay.hide(persist=False)        # jendela tidak ikut terpotret
-        self.root.update()
-        time.sleep(0.12)
+        if self.watcher is not None:
+            self.watcher.pause(True)            # perubahan selama proses tidak dihitung
         try:
-            raw = grab_screen()
-            img = prepare_image(raw)            # hanya di memori, tidak pernah ditulis ke disk
-            raw.close()                         # buffer layar penuh dilepas segera
+            if frame is not None:               # realtime: pakai frame yang sudah dipotret pemantau
+                img = prepare_image(frame)
+                frame.close()
+            else:                               # mode gulir: potret sekarang
+                self.overlay.hide(persist=False)
+                self.root.update()
+                time.sleep(0.1)
+                raw = grab_screen()
+                img = prepare_image(raw)        # hanya di memori, tidak pernah ditulis ke disk
+                raw.close()                     # buffer layar penuh dilepas segera
         except Exception as e:  # noqa: BLE001
             log.exception("Auto scan: screenshot gagal")
             self.busy = False
-            if self.scroll_watcher is not None:
-                self.scroll_watcher.pause(False)
+            if self.watcher is not None:
+                self.watcher.pause(False)
             self.overlay.show()
             self.overlay.set_status(f"Gagal mengambil screenshot: {e}", RED)
             return
@@ -2809,18 +3159,18 @@ class App:
         self.overlay.show()
         prompt = MODES[self.cfg["mode"]][1] + NO_MD
         threading.Thread(target=self._autoscan_worker, daemon=True,
-                         args=(img, self.cfg.api_key(), self.cfg["model"], prompt, n)).start()
+                         args=(img, self.ai_spec(), prompt, n)).start()
 
-    def _autoscan_worker(self, img, key, model, prompt, n):
+    def _autoscan_worker(self, img, spec, prompt, n):
         t0 = time.time()
         try:
-            client = gemini.Client(api_key=key)
-            resp = client.models.generate_content(model=model, contents=[img, prompt])
-            text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
-            post(("autoscan_answer", n, text, True, time.time() - t0))
+            client = ai.Client(**spec)
+            resp = client.models.generate_content(model=client.model, contents=[img, prompt])
+            text = clean_markdown(resp.text or "") or "(Tidak ada teks yang dikembalikan.)"
+            post(("autoscan_answer", n, text, True, time.time() - t0, resp.usage))
         except Exception as e:  # noqa: BLE001
-            log.exception("Auto scan: panggilan Gemini gagal")
-            post(("autoscan_answer", n, friendly_error(e), False, time.time() - t0))
+            log.exception("Auto scan: panggilan AI gagal")
+            post(("autoscan_answer", n, friendly_error(e), False, time.time() - t0, None))
         finally:
             img = None                          # lepas referensi gambar secepat mungkin
 
@@ -2830,7 +3180,7 @@ class App:
         if self.busy:
             return
         key = self.cfg.api_key()
-        if not key:
+        if not key and self.cfg["provider"] != "ollama":
             self.overlay.show()
             self.overlay.show_answer("API key belum diisi.\nBuka Pengaturan (tombol roda gigi) untuk mengisinya.",
                                      False, 0)
@@ -2875,18 +3225,18 @@ class App:
         self.overlay.show()
         prompt = MODES[self.cfg["mode"]][1] + NO_MD
         threading.Thread(target=self._worker, daemon=True,
-                         args=(img, self.cfg.api_key(), self.cfg["model"], prompt)).start()
+                         args=(img, self.ai_spec(), prompt)).start()
 
-    def _worker(self, img, key, model, prompt):
+    def _worker(self, img, spec, prompt):
         t0 = time.time()
         try:
-            client = gemini.Client(api_key=key)
-            chat = client.chats.create(model=model)
+            client = ai.Client(**spec)
+            chat = client.chats.create(model=client.model)
             resp = chat.send_message([img, prompt])
-            text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
-            post(("answer", text, True, time.time() - t0, chat))
+            text = clean_markdown(resp.text or "") or "(Tidak ada teks yang dikembalikan.)"
+            post(("answer", text, True, time.time() - t0, chat, resp.usage))
         except Exception as e:  # noqa: BLE001
-            log.exception("Panggilan Gemini gagal")
+            log.exception("Panggilan AI gagal")
             post(("answer", friendly_error(e), False, time.time() - t0))
 
     def send_followup(self, text: str):
@@ -2906,8 +3256,8 @@ class App:
         t0 = time.time()
         try:
             resp = chat.send_message(prompt)
-            text = clean_markdown(resp.text or "") or "(Gemini tidak mengembalikan teks.)"
-            post(("followup_answer", text, True, time.time() - t0))
+            text = clean_markdown(resp.text or "") or "(Tidak ada teks yang dikembalikan.)"
+            post(("followup_answer", text, True, time.time() - t0, resp.usage))
         except Exception as e:  # noqa: BLE001
             log.exception("Pertanyaan lanjutan gagal")
             post(("followup_answer", friendly_error(e), False, time.time() - t0))
@@ -2931,21 +3281,20 @@ class App:
         self.conv_busy = True
         panel.begin(len(paths), skipped)
         threading.Thread(target=self._convert_worker, daemon=True,
-                         args=(tool, [Path(p) for p in paths], options,
-                               self.cfg.api_key(), self.cfg["model"])).start()
+                         args=(tool, [Path(p) for p in paths], options, self.ai_spec())).start()
 
-    def _convert_worker(self, tool, paths, options, key, model):
+    def _convert_worker(self, tool, paths, options, spec):
         t0 = time.time()
-        holder = {}                      # jaga klien Gemini tetap hidup selama pekerjaan ini
+        holder = {}                      # jaga klien AI tetap hidup selama pekerjaan ini
 
         def get_client():
-            if not key:
+            if not spec["api_key"] and spec["provider"] != "ollama":
                 raise ValueError("Mode AI butuh API key. Isi di Pengaturan (tombol roda gigi).")
             if "c" not in holder:
-                holder["c"] = gemini.Client(api_key=key)
+                holder["c"] = ai.Client(**spec)
             return holder["c"]
 
-        ctx = cv.Ctx(get_client=get_client, model=model, use_ai=options["ai"],
+        ctx = cv.Ctx(get_client=get_client, model=spec["model"], use_ai=options["ai"],
                      autosave=options["autosave"], pages=options["pages"],
                      format_error=friendly_error)
         try:
@@ -2953,7 +3302,8 @@ class App:
         except Exception as e:  # noqa: BLE001
             log.exception("Konversi gagal total")
             results = [cv.Result(paths[0], error=str(e) or type(e).__name__)]
-        post(("convert_result", results, time.time() - t0))
+        usage = holder["c"].usage_total if "c" in holder else None
+        post(("convert_result", results, time.time() - t0, usage))
 
     def open_rewrite(self):
         self.overlay.show()
@@ -2966,23 +3316,23 @@ class App:
             panel.set_status("Masih memproses, tunggu sebentar…", AMBER)
             return
         key = self.cfg.api_key()
-        if not key:
+        if not key and self.cfg["provider"] != "ollama":
             panel.set_status("API key belum diisi. Buka Pengaturan (tombol roda gigi).", RED)
             self.open_settings()
             return
         self.rw_busy = True
         panel.begin()
         threading.Thread(target=self._rewrite_worker, daemon=True,
-                         args=(text, mode, style, lang, key, self.cfg["model"])).start()
+                         args=(text, mode, style, lang, self.ai_spec())).start()
 
-    def _rewrite_worker(self, text, mode, style, lang, key, model):
+    def _rewrite_worker(self, text, mode, style, lang, spec):
         t0 = time.time()
         try:
-            client = gemini.Client(api_key=key)            # hidup selama fungsi ini berjalan
-            out = rw.rewrite_text(client, model, text, mode, style, lang,
+            client = ai.Client(**spec)                     # hidup selama fungsi ini berjalan
+            out = rw.rewrite_text(client, client.model, text, mode, style, lang,
                                   progress=lambda i, n: post(("rewrite_progress", i, n)))
             post(("rewrite_result", out, True, time.time() - t0,
-                        rw.word_count(text), rw.word_count(out)))
+                        rw.word_count(text), rw.word_count(out), client.usage_total))
         except ValueError as e:                            # kesalahan yang bisa dijelaskan ke pengguna
             post(("rewrite_result", str(e), False, time.time() - t0, 0, 0))
         except Exception as e:  # noqa: BLE001
@@ -3018,8 +3368,12 @@ class App:
     def after_settings_change(self):
         if self.cfg["theme"] != theme.cur.key:
             self.apply_theme(self.cfg["theme"])
-        if self.scroll_watcher is not None:      # jeda auto scan baru langsung dipakai
-            self.scroll_watcher.delay = max(0.5, float(self.cfg["auto_scan_delay"]))
+        if self.watcher is not None:      # jeda auto scan baru langsung dipakai
+            val = max(0.2, float(self.cfg["auto_scan_delay"]))
+            if hasattr(self.watcher, "settle"):
+                self.watcher.settle = val
+            else:
+                self.watcher.delay = val
         self.overlay.apply_config()
         self.apply_hotkeys()
         try:
@@ -3039,9 +3393,9 @@ class App:
     def quit(self):
         self.quitting = True
         try:
-            if self.scroll_watcher is not None:      # lepaskan hook roda mouse sebelum keluar
-                self.scroll_watcher.stop()
-                self.scroll_watcher = None
+            if self.watcher is not None:      # lepaskan hook roda mouse sebelum keluar
+                self.watcher.stop()
+                self.watcher = None
             self.autoscan = False
             self.overlay.persist()
             self.cfg.save()

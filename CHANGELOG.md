@@ -5,6 +5,22 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.11.0] - 2026-12-09
+### Ditambahkan
+- **Banyak penyedia AI, bukan hanya Gemini.** Penyedia dideteksi otomatis dari bentuk API key, atau dipilih manual di Pengaturan → **Koneksi AI**: Google Gemini, [OI], Anthropic Claude, OpenRouter, Groq, DeepSeek, Mistral, xAI Grok, **Ollama (lokal, tanpa API key)**, dan endpoint sendiri yang [OI]-compatible. Modul baru `ai.py` memakai satu antarmuka untuk semuanya.
+- **Tingkat biaya Hemat / Standar / Tinggi.** Setiap penyedia punya peta model sendiri, jadi satu klik cukup untuk berpindah dari model termurah ke model paling mampu. Nama model tetap bisa diubah manual.
+- **Penghitung token.** Jumlah token tampil di footer jendela (sesi ini + total) dan di Pengaturan, lengkap dengan tombol **Reset**. Setelah tiap jawaban, status juga menyebut token yang dipakai.
+- **Auto scan realtime.** Mode baru: layar dipantau terus-menerus, dan begitu isinya berubah (soal baru muncul) jawaban langsung dibuat — tanpa menunggu gulir dan tanpa menekan apa pun. Bisa dipilih **Realtime** atau **Saat menggulir** di Pengaturan.
+### Diubah
+- **Dropdown "Ubah ke" pada Konverter diganti** dari combobox polos menjadi dropdown bertema (kotak membulat, chevron, daftar dengan judul + keterangan dan sorotan). Pilihan **Gaya** dan **Bahasa hasil** di Tulis ulang memakai gaya yang sama.
+- Jeda auto scan kini desimal (0,2–10 detik) sehingga mode realtime terasa instan.
+- `gemini.py` digantikan oleh `ai.py` (satu implementasi untuk semua penyedia).
+### Catatan
+- **Aman untuk kuota:** perubahan layar digabung (debounce) dan layar yang sama tidak dipindai dua kali; area jendela program diabaikan agar jawaban yang muncul tidak memicu pindai berulang. Batas pindai per sesi tetap ada.
+- Perubahan yang terjadi **saat** jawaban sedang diproses tetap dipindai setelah proses selesai, jadi soal baru tidak terlewat.
+- Token yang dilaporkan berasal dari penyedia masing-masing; bila penyedia tidak mengirim info pemakaian, angka bisa tampil 0.
+- Penyedia tanpa dukungan gambar (mis. Groq, DeepSeek) tidak bisa dipakai untuk Scan layar/auto scan — program memberi peringatan di Pengaturan.
+
 ## [3.10.0] - 2026-12-09
 ### Ditambahkan
 - **Auto scan (pindai saat menggulir).** Tombol baru di tab **Tanya AI**, hotkey `Ctrl+Alt+W`, dan menu tray. Saat aktif, program memantau roda mouse: setiap kali kamu berhenti menggulir, layar dipotret lalu dijawab otomatis dan ditandai `— Pindai #n · jam —`. Sesi berhenti saat kamu menekan **Stop auto scan**, `Esc`, hotkey yang sama, atau pindah tab. Jeda setelah berhenti menggulir dan batas pindai per sesi bisa diatur di **Pengaturan → Pindai otomatis**.

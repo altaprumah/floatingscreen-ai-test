@@ -115,7 +115,7 @@ def build_prompt(mode: str, style: str, lang: str, chunk: str, index: int = 1, t
 
 def rewrite_text(client, model: str, text: str, mode: str = "parafrase", style: str = "standar",
                  lang: str = "auto", progress=None, max_chars: int = CHUNK_CHARS) -> str:
-    """Tulis ulang teks lewat Gemini. progress(i, n) dipanggil sebelum tiap potongan diproses."""
+    """Tulis ulang teks lewat model AI. progress(i, n) dipanggil sebelum tiap potongan diproses."""
     text = (text or "").strip()
     if not text:
         raise ValueError("Isi teks yang ingin ditulis ulang.")
