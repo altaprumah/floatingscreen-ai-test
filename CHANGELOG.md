@@ -5,6 +5,24 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.17.1] - 2026-12-10
+### Diubah — satu model, tanpa pilihan mode
+- **Pilihan Mode AI (Cepat / Seimbang / Teliti) dihapus.** Semua fitur — Tanya, Chat, auto scan,
+  Tulis ulang, Konversi, Catat — kini memakai satu model: **Gemini Flash 3.6**
+  (`gemini-3.6-flash`) dengan berpikir seringkas mungkin (`MINIMAL`), kombinasi tercepat dan
+  paling hemat token yang terukur (0,9 dtk, 0 token "berpikir"). Tidak ada lagi setelan model
+  yang bisa saling bertentangan.
+- **Pengaturan → AI & Model jadi lebih sederhana:** API key, kolom **Model** (boleh kosong =
+  kembali ke bawaan), satu baris keterangan model, dan sakelar permintaan cadangan.
+- **`python floating_ai.py --bench`** mencetak model + tingkat berpikir (tanpa kolom mode).
+### Catatan
+- **Config lama dirapikan otomatis:** kunci `ai_mode` diabaikan, dan model bawaan versi
+  sebelumnya dikosongkan supaya `gemini-3.6-flash` yang dipakai. Model yang Anda tulis sendiri
+  tetap dihormati; kosongkan kolom **Model** bila ingin kembali ke bawaan.
+- Unit test disesuaikan (uji pilihan mode diganti uji model tunggal) — total **100 test**, lulus.
+- Semua perbaikan performa 3.17.0 (pool koneksi, batas waktu berlapis, permintaan cadangan,
+  status hidup di tab Chat, pemangkasan riwayat) tetap berlaku.
+
 ## [3.17.0] - 2026-12-10
 ### Diperbaiki — jawaban terasa sangat lama / seperti menggantung
 - **Penyebab utamanya bukan model, melainkan antrean di dalam program.** Dulu satu koneksi dan

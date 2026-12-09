@@ -50,7 +50,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.17.0"
+__version__ = "3.17.1"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -79,7 +79,6 @@ sync_theme("matte")
 DEFAULTS = {
     "api_key": "",
     "model": "",
-    "ai_mode": ai.DEFAULT_MODE,
     # Permintaan cadangan saat server lambat: memangkas macet 40-60 detik, tetapi memakai
     # kuota ekstra pada permintaan yang lambat. Bisa dimatikan di Pengaturan.
     "ai_hedge": True,
@@ -136,10 +135,9 @@ HOTKEY_KEYS = ("hotkey_ask", "hotkey_area", "hotkey_convert", "hotkey_rewrite",
 LEGACY_MODELS = ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro",
                  "gemini-3.5-flash-preview")
 
-# Model bawaan yang dipakai mode AI (Cepat/Seimbang/Teliti). Bila config menyimpan salah satu
-# nama ini, nilainya dikosongkan supaya pilihan mode yang menentukan model + tingkat berpikir.
-DEFAULT_MODELS = tuple(sorted({ai.model_for(ai.DEFAULT_TIER)}
-                              | {ai.mode_model(m) for m in ai.AI_MODES}))
+# Model bawaan yang dipakai semua fitur. Bila config menyimpan nama ini, nilainya dikosongkan
+# supaya bawaan di `ai.py` yang berlaku (satu sumber kebenaran).
+DEFAULT_MODELS = (ai.model_for(ai.DEFAULT_TIER),)
 
 MODES = {
     "direct": ("Direct", (
@@ -256,14 +254,12 @@ class Config:
         self._migrate()
 
     def _migrate(self):
-        """Samakan config lama dengan versi ini (satu tingkat + mode AI Cepat/Seimbang/Teliti)."""
+        """Samakan config lama dengan versi ini (satu tingkat, satu model Gemini Flash 3.6)."""
         if self.data.get("tier") not in ai.TIERS:       # hemat/tinggi dari versi lama
             self.data["tier"] = ai.DEFAULT_TIER
-        if self.data.get("ai_mode") not in ai.AI_MODES:
-            self.data["ai_mode"] = ai.DEFAULT_MODE
         model = (self.data.get("model") or "").strip()
         if model in LEGACY_MODELS or model in DEFAULT_MODELS:
-            self.data["model"] = ""                     # kosong = ikut mode (bukan model pilihan)
+            self.data["model"] = ""                     # kosong = pakai model bawaan
         else:
             self.data["model"] = model                  # pilihan sendiri tetap dihormati
 
@@ -2230,8 +2226,7 @@ class OnboardingDialog:
             return
         self.set_test(None, "Menguji…")
         start_connection_test({"api_key": key, "tier": ai.DEFAULT_TIER,
-                               "model": self.app.cfg["model"],
-                               "mode": self.app.cfg["ai_mode"]})
+                               "model": self.app.cfg["model"]})
 
     def set_test(self, ok, msg: str):
         if self.test_lbl is None or not self.test_lbl.winfo_exists():
@@ -2507,7 +2502,7 @@ class Overlay:
     def engine_label(self) -> str:
         """Nama pendek model aktif, mis. 'Gemini · 3.6-flash'."""
         spec = self.app.ai_spec()
-        model = spec["model"] or ai.mode_model(spec.get("mode"))
+        model = spec["model"] or ai.model_for(spec["tier"])
         short = model.split("/")[-1]
         if short.startswith("gemini-"):
             short = short[len("gemini-"):]
@@ -3327,17 +3322,15 @@ class SettingsWindow:
         self._check("Tampilkan API key", self.v_show,
                     lambda: self.e_key.config(show="" if self.v_show.get() else "•"))
 
-        # Mode AI menentukan pasangan model + tingkat berpikir, jadi tidak ada lagi kombinasi
-        # yang ditolak server. Kolom Model boleh ditimpa manual (kosong = ikut mode).
-        self._ai_mode = cfg["ai_mode"]
-        self.v_aimode = tk.StringVar(value=ai.mode_label(cfg["ai_mode"]))
-        self._add("Mode AI", ui.Segmented(
-            self.frm, [(k, v[2]) for k, v in ai.AI_MODES.items()], cfg["ai_mode"],
-            command=self._pick_mode, size=10, pady=5))
+        # Satu model untuk semua fitur: Gemini Flash 3.6. Kolom Model boleh ditimpa manual;
+        # kosongkan untuk kembali ke bawaan.
         self.v_model = tk.StringVar(value=cfg["model"] or "")
         self._add("Model", self._entry(self.frm, self.v_model))
         self.tier_lbl = tk.Label(
-            self.frm, text=self._mode_hint(cfg["ai_mode"]),
+            self.frm,
+            text=(f"Bawaan: {ai.model_for(ai.DEFAULT_TIER)} — dipakai semua fitur (Tanya, Chat, "
+                  f"auto scan, Tulis ulang, Konversi) dengan berpikir ringan ({ai.DEFAULT_THINKING}) "
+                  "agar jawaban cepat & hemat token. Kosongkan kolom Model untuk kembali ke bawaan."),
             bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(380), justify="left", anchor="w")
         self._add("", self.tier_lbl)
         self.v_hedge = tk.BooleanVar(value=bool(cfg["ai_hedge"]))
@@ -3553,35 +3546,11 @@ class SettingsWindow:
         self.row += 1
 
     # ---------- aksi ----------
-    def _pick_mode(self, mode: str):
-        """Pilih mode AI; label keterangan langsung menyesuaikan."""
-        self._ai_mode = mode if mode in ai.AI_MODES else ai.DEFAULT_MODE
-        self.v_aimode.set(ai.mode_label(self._ai_mode))
-        self.tier_lbl.config(text=self._mode_hint(self._ai_mode))
-
-    def _mode_key(self) -> str:
-        """Kunci mode yang sedang dipilih di jendela."""
-        label = self.v_aimode.get()
-        for key, val in ai.AI_MODES.items():
-            if val[2] == label:
-                return key
-        return getattr(self, "_ai_mode", ai.DEFAULT_MODE)
-
-    @staticmethod
-    def _mode_hint(mode: str) -> str:
-        """Keterangan singkat: model + tingkat berpikir yang dipakai mode ini."""
-        model, level, label = ai.AI_MODES.get(mode, ai.AI_MODES[ai.DEFAULT_MODE])
-        ringkas = "paling cepat & hemat token" if level == ai.DEFAULT_THINKING \
-            else "analisis lebih dalam (lebih lambat)"
-        return (f"{label} → {model} · berpikir {level} ({ringkas}). "
-                "Kosongkan kolom Model untuk ikut mode; isi sendiri bila ingin model lain.")
-
     def _spec_from_ui(self) -> dict:
         """Setelan AI dari isi jendela (dipakai tes koneksi & simpan)."""
         return {"api_key": self.v_key.get().strip(),
                 "tier": ai.DEFAULT_TIER,
-                "model": self.v_model.get().strip(),
-                "mode": self._mode_key()}
+                "model": self.v_model.get().strip()}
 
     def _refresh_token_lbl(self):
         self.token_lbl.config(text=f"{ai.fmt_tokens(self.app.cfg['tokens_used'])} token")
@@ -3751,7 +3720,6 @@ class SettingsWindow:
         cfg["api_key"] = spec["api_key"]
         cfg["tier"] = spec["tier"]
         cfg["model"] = model
-        cfg["ai_mode"] = spec["mode"]
         cfg["ai_hedge"] = bool(self.v_hedge.get())
         cfg["mode"] = mode_key
         cfg["alpha"] = round(float(self.v_alpha.get()), 2)
@@ -3881,7 +3849,7 @@ class App:
         c = self.cfg
         return {"api_key": c.api_key() if key is None else key,
                 "tier": c["tier"], "model": c["model"],
-                "mode": c["ai_mode"], "hedge": bool(c["ai_hedge"])}
+                "hedge": bool(c["ai_hedge"])}
 
     def get_client(self, spec: dict, feature: str = "ai"):
         """Klien Gemini per fitur (koneksi keep-alive).
@@ -3889,7 +3857,7 @@ class App:
         Dipisah per fitur supaya chat tidak mengantre di belakang auto scan / tanya / tulis
         ulang — dulu satu klien dipakai bersama, sehingga satu permintaan lambat menahan semua.
         """
-        key = (feature, spec.get("mode"), spec["tier"], spec["model"],
+        key = (feature, spec["tier"], spec["model"],
                spec["api_key"][:12], bool(spec.get("hedge", True)))
         client = self._clients.get(key)
         if client is None:
@@ -4859,8 +4827,7 @@ class App:
         post(("chat_phase", "Menyiapkan lampiran…"))
         try:
             client = self.get_client(spec, "chat")
-            ckey = (spec.get("mode"), client.model, spec["api_key"][:12],
-                    bool(spec.get("hedge", True)))
+            ckey = (client.model, spec["api_key"][:12], bool(spec.get("hedge", True)))
             if self.chat_ai is None or self.chat_ai_key != ckey:
                 self.chat_ai, self.chat_ai_key = client.chats.create(model=client.model), ckey
 
@@ -4961,7 +4928,7 @@ class App:
             return holder["c"]
 
         ctx = cv.Ctx(get_client=get_client,
-                     model=spec["model"] or ai.mode_model(spec.get("mode")),
+                     model=spec["model"] or ai.model_for(spec["tier"]),
                      use_ai=options["ai"],
                      autosave=options["autosave"], pages=options["pages"],
                      format_error=friendly_error)
@@ -5092,10 +5059,9 @@ def bench(count: int = 8) -> int:
     if not key:
         print("API key belum diisi (Pengaturan → AI & Model).")
         return 1
-    client = ai.Client(api_key=key, tier=cfg["tier"], model=cfg["model"], mode=cfg["ai_mode"])
-    if not client.model:
-        client.model = ai.mode_model(client.mode)
-    print(f"model={client.model} mode={client.mode or '-'} berpikir={client.think_level}")
+    client = ai.Client(api_key=key, tier=cfg["tier"], model=cfg["model"],
+                       hedge=bool(cfg["ai_hedge"]))
+    print(f"model={client.model} berpikir={client.think_level}")
     times, thoughts = [], 0
     for i in range(max(1, count)):
         t0, seen = time.monotonic(), {}

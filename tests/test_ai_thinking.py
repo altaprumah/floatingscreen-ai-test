@@ -1,4 +1,4 @@
-"""Uji pilihan mode AI (Cepat/Seimbang/Teliti) dan penanganan penolakan thinkingConfig."""
+"""Uji model tunggal (Gemini Flash 3.6) dan penanganan penolakan thinkingConfig."""
 
 import time
 import unittest
@@ -6,32 +6,26 @@ import unittest
 import ai
 
 
-class TestModeAI(unittest.TestCase):
-    def test_mode_cepat_memakai_model_lite_dan_minimal(self):
-        c = ai.Client(api_key="dummy", mode="cepat")
-        self.assertEqual(c.model, "gemini-3.6-flash-lite")
+class TestModelTunggal(unittest.TestCase):
+    def test_bawaan_memakai_gemini_flash_36(self):
+        self.assertEqual(ai.MODELS[ai.DEFAULT_TIER], "gemini-3.6-flash")
+        self.assertEqual(ai.model_for(ai.DEFAULT_TIER), "gemini-3.6-flash")
+        c = ai.Client(api_key="dummy")
+        self.assertEqual(c.model, "gemini-3.6-flash")
         self.assertEqual(c.think_level, "MINIMAL")
-        self.assertEqual(c._generation_config()["thinkingConfig"], {"thinkingLevel": "MINIMAL"})
 
-    def test_mode_seimbang_adalah_bawaan(self):
-        c = ai.Client(api_key="dummy", mode=ai.DEFAULT_MODE)
-        self.assertEqual(c.model, ai.AI_MODES[ai.DEFAULT_MODE][0])
-        self.assertEqual(c.think_level, ai.AI_MODES[ai.DEFAULT_MODE][1])
+    def test_pilihan_mode_sudah_dihapus(self):
+        for nama in ("AI_MODES", "DEFAULT_MODE", "mode_model", "mode_thinking", "mode_label"):
+            self.assertFalse(hasattr(ai, nama), f"{nama} seharusnya sudah dihapus")
 
-    def test_mode_teliti_memakai_low(self):
-        c = ai.Client(api_key="dummy", mode="teliti")
-        self.assertEqual(c.think_level, "LOW")
-        self.assertEqual(c._generation_config()["thinkingConfig"], {"thinkingLevel": "LOW"})
-
-    def test_mode_asing_jatuh_ke_bawaan(self):
-        c = ai.Client(api_key="dummy", mode="entah")
-        self.assertIsNone(c.mode)
-        self.assertEqual(c.model, ai.model_for(ai.DEFAULT_TIER))
-
-    def test_model_pilihan_sendiri_tidak_ditimpa_mode(self):
-        c = ai.Client(api_key="dummy", model="gemini-4-hydrogen", mode="teliti")
+    def test_model_pilihan_sendiri_tetap_dihormati(self):
+        c = ai.Client(api_key="dummy", model="gemini-4-hydrogen")
         self.assertEqual(c.model, "gemini-4-hydrogen")
-        self.assertEqual(c.think_level, "LOW")
+
+    def test_setelan_generasi_memakai_minimal(self):
+        cfg = ai.Client(api_key="dummy")._generation_config()
+        self.assertEqual(cfg["thinkingConfig"], {"thinkingLevel": "MINIMAL"})
+        self.assertEqual(cfg["maxOutputTokens"], ai.MAX_OUTPUT["standar"])
 
 
 class TestPenolakanTidakPermanen(unittest.TestCase):
@@ -55,3 +49,4 @@ class TestPenolakanTidakPermanen(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

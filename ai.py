@@ -10,8 +10,8 @@ Bentuk API meniru yang dipakai program:
     client.chats.create(model=...).send_message(...)
 
 Catatan performa (v3.17):
-  * `thinkingConfig.thinkingLevel` = MINIMAL secara bawaan (terukur 0,9 dtk vs 3,2 dtk untuk
-    LOW, dan 0 vs ~100 token "berpikir"). Mode "teliti" memakai LOW bila pengguna memilihnya.
+  * `thinkingConfig.thinkingLevel` = MINIMAL (terukur 0,9 dtk vs 3,2 dtk untuk LOW, dan
+    0 vs ~100 token "berpikir"). Satu model untuk semua fitur: Gemini Flash 3.6.
   * Satu koneksi keep-alive **tidak lagi dipakai bersama semua fitur**: ada pool kecil dan
     lock hanya dipegang saat mengambil/mengembalikan koneksi, bukan selama membaca jawaban.
     Fitur yang sedang menunggu jawaban tidak lagi memblokir fitur lain.
@@ -55,27 +55,21 @@ RETRY_CODES = (500, 502, 503, 504)      # 429 (kuota) tidak diulang, kecuali ada
 THINKING_REPROBE = 600.0    # setelah ditolak (400), thinkingConfig dicoba lagi setelah 10 menit
 
 # ---------- model & tingkat "berpikir" ----------
-# Hanya satu tingkat (Standar) yang tersisa; pilihan Cepat/Seimbang/Teliti mengatur
-# pasangan model + thinkingLevel, jadi tidak ada kombinasi yang ditolak server.
+# Satu model untuk semua fitur: Gemini Flash 3.6. Pilihan mode (Cepat/Seimbang/Teliti)
+# dihapus supaya tidak ada lagi kombinasi model + setelan yang membingungkan. Kolom Model di
+# Pengaturan tetap boleh diisi manual; kosong = pakai bawaan ini.
+MODEL_BAWAAN = "gemini-3.6-flash"
 DEFAULT_TIER = "standar"
 TIERS = {"standar": "Standar"}
-MODELS = {"standar": "gemini-3.6-flash"}
+MODELS = {"standar": MODEL_BAWAAN}
 
 # Batas panjang jawaban. Lebih kecil = lebih cepat & lebih hemat token.
 MAX_OUTPUT = {"standar": 1400}
 
-# Pilihan mode yang dilihat pengguna: (model, thinkingLevel, label).
-AI_MODES = {
-    "cepat": ("gemini-3.6-flash-lite", "MINIMAL", "Cepat"),
-    "seimbang": ("gemini-3.6-flash", "MINIMAL", "Seimbang"),
-    "teliti": ("gemini-3.6-flash", "LOW", "Teliti"),
-}
-DEFAULT_MODE = "seimbang"
-
 # Tingkat "berpikir": MINIMAL = paling cepat (0 token berpikir), LOW = lebih dalam.
 FAST_THINKING = {"lite": "MINIMAL"}       # model *-lite: paling ringan
-DEFAULT_THINKING = "MINIMAL"              # model lain: tetap cepat
-DEEP_THINKING = "LOW"                     # hanya untuk mode "teliti"
+DEFAULT_THINKING = "MINIMAL"              # model flash: tetap cepat
+DEEP_THINKING = "LOW"                     # hanya untuk keperluan khusus
 
 # Riwayat chat dibatasi agar gambar lama tidak menumpuk di memori / ikut terkirim ulang.
 MAX_HISTORY = 12
@@ -102,21 +96,6 @@ def model_for(tier: str) -> str:
 
 def tier_label(tier: str) -> str:
     return TIERS.get(tier, TIERS[DEFAULT_TIER])
-
-
-def mode_model(mode: str) -> str:
-    """Model untuk satu mode (cepat/seimbang/teliti). Mode asing -> seimbang."""
-    return (AI_MODES.get(mode) or AI_MODES[DEFAULT_MODE])[0]
-
-
-def mode_thinking(mode: str) -> str:
-    """thinkingLevel untuk satu mode."""
-    return (AI_MODES.get(mode) or AI_MODES[DEFAULT_MODE])[1]
-
-
-def mode_label(mode: str) -> str:
-    """Label mode untuk UI."""
-    return (AI_MODES.get(mode) or AI_MODES[DEFAULT_MODE])[2]
 
 
 def thinking_level(model: str) -> str:
@@ -305,16 +284,15 @@ class Client:
 
     def __init__(self, api_key: str = "", model: str = "", tier: str = DEFAULT_TIER,
                  timeout: int = DEFAULT_TIMEOUT, max_output: int = None,
-                 mode: str = None, hedge: bool = True):
+                 hedge: bool = True):
         self.api_key = (api_key or "").strip()
         if not self.api_key:
             raise ValueError("API key kosong.")
         self.tier = tier if tier in TIERS else DEFAULT_TIER
-        self.mode = mode if mode in AI_MODES else None
-        self.model = ((model or "").strip()
-                      or (mode_model(self.mode) if self.mode else model_for(self.tier)))
-        # Tingkat berpikir mengikuti mode bila dipilih; kalau tidak, diturunkan dari model.
-        self.think_level = mode_thinking(self.mode) if self.mode else thinking_level(self.model)
+        # Satu model untuk semua fitur: Gemini Flash 3.6 (boleh ditimpa lewat kolom Model).
+        self.model = (model or "").strip() or model_for(self.tier)
+        # Berpikir seringkas mungkin supaya jawaban cepat keluar (0 token berpikir).
+        self.think_level = thinking_level(self.model)
         self.timeout = timeout
         self.max_output = int(max_output or MAX_OUTPUT.get(self.tier, 1400))
         self.hedge = hedge

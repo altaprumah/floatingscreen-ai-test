@@ -113,20 +113,20 @@ class TestMigrasiConfig(unittest.TestCase):
         floating_ai.CONFIG_PATH.write_text(json.dumps(data), "utf-8")
         return floating_ai.Config()
 
-    def test_tier_dan_model_lama_jadi_standar(self):
+    def test_tier_dan_model_lama_jadi_bawaan(self):
         cfg = self._config({"tier": "hemat", "model": "gemini-3.5-flash-lite"})
         self.assertEqual(cfg["tier"], "standar")
-        self.assertEqual(cfg["model"], "")                      # kosong = ikut mode AI
-        self.assertEqual(cfg["ai_mode"], ai.DEFAULT_MODE)
+        self.assertEqual(cfg["model"], "")                      # kosong = pakai model bawaan
+        self.assertEqual(ai.model_for(cfg["tier"]), "gemini-3.6-flash")
 
-    def test_model_kosong_ikut_mode(self):
+    def test_model_kosong_pakai_bawaan(self):
         cfg = self._config({"tier": "standar", "model": ""})
         self.assertEqual(cfg["model"], "")
-        self.assertEqual(ai.mode_model(cfg["ai_mode"]), ai.AI_MODES[ai.DEFAULT_MODE][0])
+        self.assertEqual(ai.model_for(cfg["tier"]), ai.MODELS[ai.DEFAULT_TIER])
 
-    def test_mode_lama_diisi_bawaan(self):
-        cfg = self._config({"ai_mode": "entah", "model": ""})
-        self.assertEqual(cfg["ai_mode"], ai.DEFAULT_MODE)
+    def test_kunci_mode_lama_diabaikan(self):
+        cfg = self._config({"ai_mode": "teliti", "model": ""})
+        self.assertNotIn("ai_mode", cfg.data)                   # pilihan mode sudah dihapus
 
     def test_model_pilihan_sendiri_dibiarkan(self):
         cfg = self._config({"tier": "tinggi", "model": "gemini-4-hydrogen"})
