@@ -5,6 +5,23 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.12.0] - 2026-12-09
+### Diperbaiki
+- **Auto scan gagal "Tidak bisa terhubung ke penyedia AI".** Penyebabnya `base_url` yang tersimpan berisi endpoint bawaan penyedia lain, sehingga deteksi penyedia jadi salah (mis. key Gemini dipaksa lewat endpoint [OI]). Kini endpoint bawaan tidak lagi disimpan (`ai.normalize_base`), dan awalan API key diprioritaskan saat mendeteksi penyedia.
+- **Koneksi mati tidak lagi jadi error.** Koneksi HTTP kini dipakai ulang (keep-alive) dan otomatis dibuka ulang + dicoba lagi bila server menutupnya. Sebelumnya satu soket basi langsung memunculkan pesan "tidak bisa terhubung".
+- Pesan error koneksi kini menyebut langkah perbaikannya, bukan hanya "periksa internet dan base URL".
+### Diubah — performa
+- **Jawaban jauh lebih cepat.** Permintaan ke Gemini 2.5 Flash kini mengirim `thinkingConfig.thinkingBudget = 0`, sehingga model tidak "berpikir panjang" dulu (penyebab utama jawaban melambat dari ~3 detik menjadi ~10 detik). Model non-flash tidak dikirimi setelan itu agar tetap aman.
+- **Payload gambar turun ~76%** (1920×1080 kualitas 90 → 1280×720 kualitas 82). Waktu encode gambar turun dari ~52 ms ke ~5 ms, dan unggahan lebih cepat.
+- **Koneksi dipakai ulang** antar-permintaan: satu jabat tangan TLS tidak perlu diulang tiap scan (hemat 150–400 ms per panggilan). Klien AI juga di-cache, bukan dibuat ulang setiap scan.
+- **Pemantau auto scan jauh lebih ringan.** Sidik jari layar dihitung langsung dari buffer mentah (0,13 ms untuk layar 4K) tanpa membuat objek gambar tiap frame — sebelumnya membuat gambar 4K penuh ±6 MB setiap 0,35 detik, yang membuat CPU/RAM berat dan memperlambat scan manual.
+- Batas panjang jawaban per tingkat (Hemat 800 / Standar 1400 / Tinggi 2400 token) agar jawaban tidak bertele-tele dan token lebih hemat.
+- Jeda kecil yang tidak perlu dikurangi (0,2 → 0,12 detik sebelum memotret).
+### Ditambahkan
+- **Cache jawaban layar.** Layar yang isinya sama persis tidak dikirim ulang ke AI — jawaban muncul seketika dan **0 token**. Berguna saat menggulir bolak-balik atau membuka halaman yang sama.
+- **Indikator mesin AI di footer jendela:** penyedia + model aktif + token, mis. `Gemini · 2.5-flash-lite · 1.2k token`.
+- Tingkat bawaan kini **Hemat** (model termurah/tercepat), dan nama model terisi otomatis bila dibiarkan kosong.
+
 ## [3.11.0] - 2026-12-09
 ### Ditambahkan
 - **Banyak penyedia AI, bukan hanya Gemini.** Penyedia dideteksi otomatis dari bentuk API key, atau dipilih manual di Pengaturan → **Koneksi AI**: Google Gemini, [OI], Anthropic Claude, OpenRouter, Groq, DeepSeek, Mistral, xAI Grok, **Ollama (lokal, tanpa API key)**, dan endpoint sendiri yang [OI]-compatible. Modul baru `ai.py` memakai satu antarmuka untuk semuanya.

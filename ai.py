@@ -3,7 +3,7 @@ Klien AI multi-provider untuk Floating AI.
 
 Satu antarmuka untuk banyak penyedia: Google Gemini, [OI]-compatible (OpenAI, OpenRouter, Groq,
 DeepSeek, Mistral, xAI, Ollama lokal, atau endpoint sendiri), dan Anthropic. Semua lewat HTTP REST
-memakai pustaka standar (urllib), jadi tidak ada SDK berat yang perlu dipasang.
+memakai pustaka standar (`http.client`), jadi tidak ada SDK berat yang perlu dipasang.
 
 Bentuk API-nya meniru yang sudah dipakai program:
     client.models.generate_content(model=..., contents=[gambar, "teks"])
@@ -17,12 +17,13 @@ Modul ini tidak bergantung pada tkinter. Pillow hanya diimpor saat ada gambar ya
 """
 
 import base64
+import http.client
 import io
 import json
 import re
+import threading
 import time
-import urllib.error
-import urllib.request
+from urllib.parse import urlsplit
 
 DEFAULT_TIMEOUT = 90
 RETRY_CODES = (500, 502, 503, 504)      # gangguan sementara; 429 (kuota) tidak diulang
@@ -31,6 +32,9 @@ RETRY_CODES = (500, 502, 503, 504)      # gangguan sementara; 429 (kuota) tidak 
 TIERS = {"hemat": "Hemat", "standar": "Standar", "tinggi": "Tinggi"}
 
 AUTO = "auto"          # nilai config "provider": biarkan terdeteksi otomatis
+
+# Batas panjang jawaban per tingkat. Lebih kecil = lebih cepat & lebih hemat token.
+MAX_OUTPUT = {"hemat": 800, "standar": 1400, "tinggi": 2400}
 
 # Nama model dibentuk dari bagian-bagian supaya mudah diperbarui saat penyedia merilis versi baru,
 # dan supaya tidak ada satu pun string model yang tertanam utuh di dua tempat.
@@ -118,26 +122,40 @@ PROVIDERS = {p.key: p for p in (
 )}
 
 # ============================== DETEKSI PENYEDIA ==============================
+def normalize_base(base_url: str) -> str:
+    """Kosongkan base_url bila isinya sama dengan endpoint bawaan penyedia.
+
+    Ini penting: base URL hanya untuk *menimpa* endpoint. Kalau nilai bawaan ikut tersimpan,
+    deteksi penyedia jadi salah (mis. key Gemini dipaksa lewat endpoint [OI]).
+    """
+    b = (base_url or "").strip().rstrip("/").lower()
+    if not b:
+        return ""
+    for p in PROVIDERS.values():
+        if p.base and p.base.rstrip("/").lower() == b:
+            return ""
+    return base_url.strip().rstrip("/")
+
+
 def detect_provider(api_key: str = "", base_url: str = "") -> str:
     """Tebak penyedia dari bentuk API key / base URL. Mengembalikan kunci di PROVIDERS atau "".
 
-    Urutan: base URL (paling pasti) -> awalan API key -> tidak dikenal ("").
+    Urutan: awalan API key (paling khas) -> base URL khusus -> tidak dikenal ("").
     """
-    url = (base_url or "").lower()
+    k = (api_key or "").strip()
+    if k:
+        # Awalan paling spesifik lebih dulu (sk-ant- sebelum sk-).
+        for key, prefixes in (("anthropic", ("sk-ant-",)), ("openrouter", ("sk-or-v1-",)),
+                              ("groq", ("gsk_",)), ("xai", ("xai-",)), ("gemini", ("AIza",)),
+                              ("openai", ("sk-proj-", "sk-"))):
+            if any(k.startswith(p) for p in prefixes):
+                return key
+    url = normalize_base(base_url).lower()
     for needle, key in (("generativelanguage", "gemini"), ("openrouter", "openrouter"),
                         ("groq", "groq"), ("deepseek", "deepseek"), ("mistral", "mistral"),
                         ("x.ai", "xai"), ("anthropic", "anthropic"), ("openai", "openai"),
                         ("11434", "ollama"), ("localhost", "ollama"), ("127.0.0.1", "ollama")):
         if needle in url:
-            return key
-    k = (api_key or "").strip()
-    if not k:
-        return ""
-    # Awalan paling spesifik lebih dulu (sk-ant- sebelum sk-).
-    for key, prefixes in (("anthropic", ("sk-ant-",)), ("openrouter", ("sk-or-v1-",)),
-                          ("groq", ("gsk_",)), ("xai", ("xai-",)), ("gemini", ("AIza",)),
-                          ("openai", ("sk-proj-", "sk-"))):
-        if any(k.startswith(p) for p in prefixes):
             return key
     return ""
 
@@ -166,9 +184,9 @@ def fmt_tokens(n) -> str:
 
 
 # ============================== ISI PESAN ==============================
-def _jpeg_b64(img) -> str:
+def _jpeg_b64(img, quality: int = 82) -> str:
     buf = io.BytesIO()
-    img.convert("RGB").save(buf, "JPEG", quality=90)      # jauh lebih kecil dari PNG
+    img.convert("RGB").save(buf, "JPEG", quality=quality, optimize=False)   # kecil = lebih cepat
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
@@ -242,12 +260,18 @@ class Chat:
 
 
 class Client:
-    """Klien seragam untuk semua penyedia. Pilih penyedia manual atau biarkan terdeteksi otomatis."""
+    """Klien seragam untuk semua penyedia. Pilih penyedia manual atau biarkan terdeteksi otomatis.
+
+    Koneksi HTTP dipakai ulang (keep-alive) agar tiap permintaan tidak perlu jabat tangan TLS baru —
+    ini menghemat sekitar 150–400 ms per panggilan, terasa sekali pada scan berulang.
+    """
 
     def __init__(self, api_key: str = "", provider: str = AUTO, base_url: str = "",
-                 model: str = "", tier: str = "standar", timeout: int = DEFAULT_TIMEOUT):
+                 model: str = "", tier: str = "standar", timeout: int = DEFAULT_TIMEOUT,
+                 max_output: int = None):
         self.api_key = (api_key or "").strip()
         self.tier = tier if tier in TIERS else "standar"
+        base_url = normalize_base(base_url)
         pkey = provider if provider in PROVIDERS else detect_provider(self.api_key, base_url)
         if not pkey:
             raise AIError(0, "NO_PROVIDER",
@@ -262,8 +286,37 @@ class Client:
         if not self.model:
             raise AIError(0, "NO_MODEL", f"Model untuk {self.provider.name} belum dipilih.")
         self.timeout = timeout
+        self.max_output = int(max_output or MAX_OUTPUT.get(self.tier, 1400))
         self.usage_total = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
         self.models, self.chats = _Models(self), _Chats(self)
+        self._conn = None
+        self._conn_key = None
+        self._lock = threading.Lock()
+
+    # ---------- koneksi dipakai ulang ----------
+    def _connection(self):
+        parts = urlsplit(self.base)
+        key = (parts.scheme or "https", parts.hostname, parts.port)
+        if self._conn is not None and self._conn_key == key:
+            return self._conn
+        self.close()
+        cls = (http.client.HTTPSConnection if key[0] == "https" else http.client.HTTPConnection)
+        self._conn = cls(key[1], key[2], timeout=self.timeout)
+        self._conn_key = key
+        return self._conn
+
+    def close(self):
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._conn = None
+        self._conn_key = None
+
+    def _path(self, path: str) -> str:
+        prefix = urlsplit(self.base).path.rstrip("/")
+        return prefix + path
 
     # ---------- pesan per format penyedia ----------
     def _parts(self, items):
@@ -307,50 +360,76 @@ class Client:
 
     def _request(self, method: str, path: str, body=None) -> dict:
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        req = urllib.request.Request(self.base + path, data=data, method=method, headers=self._headers())
-        for attempt in range(3):
-            try:
-                with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                    raw = r.read().decode("utf-8")
-                return json.loads(raw) if raw.strip() else {}
-            except urllib.error.HTTPError as e:
-                raw = e.read().decode("utf-8", "replace")
+        headers = self._headers()
+        if data is not None:
+            headers["Content-Length"] = str(len(data))
+        full = self._path(path)
+        with self._lock:                      # satu koneksi dipakai bergantian antar-thread
+            for attempt in range(3):
+                try:
+                    status, raw = self._send(method, full, data, headers)
+                except (OSError, http.client.HTTPException) as e:
+                    # koneksi keep-alive bisa mati di sisi server: buka baru lalu coba lagi
+                    self.close()
+                    if attempt < 2:
+                        time.sleep(0.3 * (attempt + 1))
+                        continue
+                    raise ConnectionError(f"connect error: {e}") from None
+                if status < 400:
+                    return json.loads(raw) if raw.strip() else {}
                 try:
                     err = json.loads(raw).get("error") or {}
                 except ValueError:
                     err = {}
                 if not isinstance(err, dict):          # sebagian penyedia memakai string
                     err = {"message": str(err)}
-                code = int(err.get("code") or e.code)
+                code = int(err.get("code") or status)
                 if code in RETRY_CODES and attempt < 2:
-                    time.sleep(1.5 * (attempt + 1))
+                    time.sleep(1.2 * (attempt + 1))
                     continue
-                msg = str(err.get("message") or raw[:200] or e.reason).replace("'", "’")
-                status = (err.get("status") or err.get("type")
-                          or str(e.reason).upper().replace(" ", "_"))
-                raise AIError(code, status, msg, self.provider.name) from None
-            except urllib.error.URLError as e:
-                raise ConnectionError(f"connect error: {e.reason}") from None
-            except TimeoutError:
-                raise ConnectionError("timeout: server tidak menjawab") from None
+                msg = str(err.get("message") or raw[:200] or "HTTP %d" % status).replace("'", "’")
+                st = (err.get("status") or err.get("type")
+                      or http.client.responses.get(status, "HTTP_%d" % status).upper().replace(" ", "_"))
+                raise AIError(code, st, msg, self.provider.name) from None
         raise ConnectionError("connect error: gagal setelah beberapa percobaan")   # pragma: no cover
+
+    def _send(self, method: str, path: str, data, headers):
+        conn = self._connection()
+        conn.request(method, path, body=data, headers=headers)
+        r = conn.getresponse()
+        raw = r.read().decode("utf-8", "replace")      # dibaca penuh agar koneksi bisa dipakai ulang
+        return r.status, raw
+
+    # ---------- parameter generasi (kecepatan & biaya) ----------
+    def _params(self) -> dict:
+        kind, model = self.provider.kind, self.model.lower()
+        if kind == "gemini":
+            cfg = {"temperature": 0.2, "maxOutputTokens": self.max_output}
+            if "flash" in model:          # model 2.5 flash: matikan "thinking" -> jauh lebih cepat
+                cfg["thinkingConfig"] = {"thinkingBudget": 0}
+            return {"generationConfig": cfg}
+        if kind == "anthropic":
+            return {"max_tokens": self.max_output, "temperature": 0.2}
+        return {"temperature": 0.2, "max_tokens": self.max_output}
 
     # ---------- minta jawaban ----------
     def _generate(self, model: str, user_msg: dict, contents: list = None) -> Response:
         p = self.provider
         msgs = contents if contents is not None else [user_msg]
+        params = self._params()
         if p.kind == "gemini":
-            raw = self._request("POST", f"/{_model_path(model)}:generateContent", {"contents": msgs})
+            raw = self._request("POST", f"/{_model_path(model)}:generateContent",
+                                {"contents": msgs, **params})
             resp = self._parse_gemini(raw, model)
             reason = (raw.get("promptFeedback") or {}).get("blockReason")
             if reason and not resp.text:
                 raise AIError(400, "BLOCKED", f"Permintaan diblokir oleh {p.name} ({reason}).", p.name)
         elif p.kind == "anthropic":
-            raw = self._request("POST", "/messages",
-                                {"model": model, "max_tokens": 4096, "messages": msgs})
+            raw = self._request("POST", "/messages", {"model": model, "messages": msgs, **params})
             resp = self._parse_anthropic(raw, model)
         else:
-            raw = self._request("POST", "/chat/completions", {"model": model, "messages": msgs})
+            raw = self._request("POST", "/chat/completions",
+                                {"model": model, "messages": msgs, **params})
             resp = self._parse_openai(raw, model)
         self._count(resp)
         return resp
@@ -406,6 +485,14 @@ class Client:
         resp = self.models.generate_content(model=self.model,
                                             contents="Balas hanya dengan satu kata: OK")
         return resp.model or self.model
+
+
+def short_name(provider: str) -> str:
+    """Nama pendek penyedia untuk status bar."""
+    return {"gemini": "Gemini", "openai": "OpenAI", "anthropic": "Claude",
+            "openrouter": "OpenRouter", "groq": "Groq", "deepseek": "DeepSeek",
+            "mistral": "Mistral", "xai": "Grok", "ollama": "Ollama",
+            "custom": "Custom"}.get(provider, provider or "—")
 
 
 def provider_choices() -> list:
