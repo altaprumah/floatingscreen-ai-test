@@ -41,12 +41,13 @@ import converters as cv
 import ai
 import rewrite as rw
 import changelog
+import store
 import theme
 import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.12.1"
+__version__ = "3.13.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -91,6 +92,7 @@ DEFAULTS = {
     "auto_scan_max": 10,
     "tier": "hemat",
     "tokens_used": 0,
+    "save_history": True,
     "rewrite_mode": "parafrase",
     "rewrite_style": "standar",
     "rewrite_lang": "auto",
@@ -167,6 +169,16 @@ FOLLOWUP_PREFIX = (
     "Pertanyaan lanjutan dari saya tentang layar tadi. Abaikan aturan 'jawaban langsung' "
     "sebelumnya; jawab dengan jelas dan ringkas dalam bahasa yang sama dengan "
     "pertanyaanku. Pertanyaan: ")
+
+# Perintah untuk fitur "Catat": ubah satu jawaban menjadi catatan belajar yang rapi.
+CATAT_PROMPT = (
+    "Ubah materi berikut menjadi CATATAN BELAJAR yang ringkas dan mudah diingat, dalam Bahasa "
+    "Indonesia. Gunakan format Markdown sederhana:\n"
+    "- Satu judul singkat (## ...).\n"
+    "- Poin-poin kunci (maksimal 8 poin, tiap poin satu baris, diawali '- ').\n"
+    "- Bagian '**Istilah penting**' berisi 2-5 istilah beserta arti singkat.\n"
+    "- Bagian '**Ingat**' berisi 1-3 hal yang paling sering keluar di ujian.\n"
+    "Jangan menambah informasi yang tidak ada di materi. Jangan bertele-tele.")
 
 
 def clean_markdown(text: str) -> str:
@@ -256,6 +268,25 @@ def enable_dpi_awareness():
             ctypes.windll.user32.SetProcessDPIAware()
         except Exception:  # noqa: BLE001
             pass
+
+
+def set_no_capture(win) -> bool:
+    """Kecualikan jendela dari screenshot/tangkapan layar (Windows 10 2004+).
+
+    Dengan ini jendela program tidak perlu disembunyikan sebelum memotret layar, sehingga
+    scan tidak berkedip dan tidak perlu menunggu animasi. Mengembalikan True bila berhasil.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        hwnd = win.winfo_id()
+        for h in (user32.GetParent(hwnd), hwnd):        # Toplevel bisa punya parent pembungkus
+            if h and user32.SetWindowDisplayAffinity(h, 0x11):   # WDA_EXCLUDEFROMCAPTURE
+                return True
+    except Exception:  # noqa: BLE001
+        pass
+    return False
 
 
 def trim_memory():
@@ -403,6 +434,9 @@ def _draw_icon(kind: str, color: str, size: int) -> Image.Image:
         poly((30, 64), (30, 86), (52, 64))
         for x in (30, 48, 66):
             d.ellipse([(x - 4) * K, (34) * K, (x + 4) * K, (42) * K], fill=color)
+    elif kind == "history":     # jam + panah (riwayat)
+        d.ellipse([14 * K, 14 * K, 82 * K, 82 * K], outline=color, width=6 * K)
+        line((48, 30), (48, 50), (64, 60), w=7)
     elif kind == "drop":        # panah turun ke nampan
         line((48, 10), (48, 52), w=10)
         poly((26, 42), (48, 68), (70, 42))
@@ -1191,6 +1225,8 @@ class ChatPanel(tk.Frame):
         super().__init__(master, bg=BG)
         self.app = app
         self.files = []
+        self._streaming = False
+        self._stream_start = None
 
         self.text = ScrolledText(self, wrap="word", bg=FIELD, fg=FG, relief="flat",
                                  borderwidth=0, highlightthickness=1, highlightbackground=BORDER,
@@ -1324,11 +1360,35 @@ class ChatPanel(tk.Frame):
         names = ("  [lampiran: " + ", ".join(p.name for p in files) + "]") if files else ""
         self.append("me", question + names)
         self.btn_send.config(state="disabled")
-        self.set_status("Memproses…", AMBER)
+        self.set_status("Menjawab…", AMBER)
+        # siapkan tempat jawaban yang akan diisi bertahap
+        self.text.configure(state="normal")
+        self.text.insert("end", "AI: ", "ai")
+        self._stream_start = self.text.index("end-1c")
+        self._streaming = True
+        self.text.configure(state="disabled")
+        self.text.see("end")
+
+    def append_stream(self, piece: str):
+        """Tambahkan potongan jawaban AI ke transkrip (dipanggil dari event loop)."""
+        if not piece:
+            return
+        if not getattr(self, "_streaming", False):
+            self.begin("", [])
+        self.text.configure(state="normal")
+        self.text.insert("end", piece, "ai")
+        self.text.configure(state="disabled")
+        self.text.see("end")
 
     def show_answer(self, text: str, ok: bool, elapsed: float, usage=None):
         self.btn_send.config(state="normal")
-        self.append("ai" if ok else "sys", text)
+        self.text.configure(state="normal")
+        if getattr(self, "_streaming", False) and getattr(self, "_stream_start", None):
+            self.text.delete(self._stream_start, "end")   # ganti teks mentah dengan versi rapi
+        self._streaming = False
+        self.text.insert("end", (text or "") + "\n\n", "ai" if ok else "sys")
+        self.text.configure(state="disabled")
+        self.text.see("end")
         if ok:
             n = int((usage or {}).get("total") or 0)
             tok = f" · {ai.fmt_tokens(n)} token" if n else ""
@@ -1936,6 +1996,7 @@ class Overlay:
         self.view = "ai"
         self._build()
         self._place()
+        self.no_capture = set_no_capture(self.win)   # True = tidak ikut ter-screenshot
         self.set_text(self.ready_text())
         self.set_status("Siap", MUTED)
         self.update_mode()
@@ -1957,6 +2018,7 @@ class Overlay:
         title = tk.Label(header, text="Floating AI", bg=BAR, fg=FG, font=(FONT, 11, "bold"))
         title.pack(side="left", pady=px(8))
         for text, ic, cmd in (("", "close", self.hide), ("", "gear", self.app.open_settings),
+                              ("", "history", self.app.show_history),
                               ("?", None, self.app.show_onboarding)):
             ui.Pill(header, text, cmd, kind="ghost", icon_kind=ic, size=11 if text else 10, padx=10, pady=5,
                     radius=8).pack(side="right", padx=(0, px(4)), pady=px(4))
@@ -2290,6 +2352,43 @@ class Overlay:
         self.set_status("Memproses…", AMBER)
         self._tick(0)
 
+    # ---------- jawaban bertahap (streaming) ----------
+    def begin_streaming(self):
+        """Siapkan area jawaban untuk diisi bertahap (tanpa animasi titik-titik)."""
+        self.show_view("ai")
+        self._cancel_autohide()
+        if self._dots_job:
+            self.win.after_cancel(self._dots_job)
+            self._dots_job = None
+        self._processing = True
+        self.answer, self.answer_ready = "", False
+        self.set_text("")
+        self.set_status("Menjawab…", AMBER)
+
+    def append_stream(self, piece: str):
+        """Tambahkan potongan jawaban ke area teks (dipanggil dari event loop)."""
+        if not piece:
+            return
+        self.text.configure(state="normal")
+        self.text.insert("end", piece, "a")
+        self.text.configure(state="disabled")
+        self.text.see("end")
+
+    def finish_stream(self, text: str, ok: bool, elapsed: float, usage=None):
+        """Ganti isi area jawaban dengan teks final yang sudah dibersihkan."""
+        self._processing = False
+        if ok:
+            self.answer, self.answer_ready = text, True
+            self.set_text(text)
+            self.set_status(f"Selesai · {elapsed:.1f} dtk" + self._tok(usage), GREEN)
+            if self.app.cfg["auto_copy"]:
+                self.copy_answer(silent=True)
+            self._arm_autohide()
+        else:
+            self.answer, self.answer_ready = "", False
+            self.set_text(text, RED)
+            self.set_status("Gagal", RED)
+
     def _tick(self, n: int):
         if not self._processing:
             return
@@ -2492,6 +2591,185 @@ class Overlay:
             self._arm_autohide()
 
 
+# ============================== RIWAYAT ==============================
+class HistoryDialog:
+    """Daftar jawaban lama: cari, salin, simpan .md, atau jadikan catatan belajar."""
+
+    def __init__(self, app: "App"):
+        self.app = app
+        self.entries = []
+        self.sel = None
+        self.win = tk.Toplevel(app.root)
+        w = self.win
+        w.title("Riwayat — Floating AI")
+        w.configure(bg=BG)
+        w.attributes("-topmost", True)
+        sw, sh = w.winfo_screenwidth(), w.winfo_screenheight()
+        W, H = min(px(760), sw - px(40)), min(px(560), int(sh * 0.85))
+        w.geometry(f"{W}x{H}+{(sw - W) // 2}+{max(0, (sh - H) // 3)}")
+        w.minsize(px(520), px(380))
+        w.protocol("WM_DELETE_WINDOW", self.close)
+
+        top = tk.Frame(w, bg=BG)
+        top.pack(fill="x", padx=px(14), pady=(px(12), px(6)))
+        self.v_q = tk.StringVar()
+        e = tk.Entry(top, textvariable=self.v_q, bg=FIELD, fg=FG, insertbackground=FG,
+                     relief="flat", highlightthickness=1, highlightbackground=BORDER,
+                     highlightcolor=ACCENT, font=(FONT, 10))
+        e.pack(side="left", fill="x", expand=True, ipady=px(6))
+        self.v_q.trace_add("write", lambda *_: self.refresh())
+        ui.Pill(top, "Cari", self.refresh, kind="secondary", size=9, pady=6).pack(
+            side="left", padx=(px(6), 0))
+
+        body = tk.Frame(w, bg=BG)
+        body.pack(fill="both", expand=True, padx=px(14), pady=px(4))
+        left = tk.Frame(body, bg=BG)
+        left.pack(side="left", fill="both", expand=True)
+        self.count_lbl = tk.Label(left, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
+        self.count_lbl.pack(fill="x")
+        lf = tk.Frame(left, bg=BORDER)
+        lf.pack(fill="both", expand=True, pady=(px(3), 0))
+        self.list = tk.Listbox(lf, bg=FIELD, fg=FG, selectbackground=ACCENT,
+                               selectforeground=ON_ACCENT, activestyle="none",
+                               highlightthickness=0, bd=0, font=(FONT, 9),
+                               exportselection=False)
+        sb = tk.Scrollbar(lf, orient="vertical", command=self.list.yview)
+        self.list.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        self.list.pack(side="left", fill="both", expand=True, padx=1, pady=1)
+        self.list.bind("<<ListboxSelect>>", lambda _e: self._on_pick())
+
+        right = tk.Frame(body, bg=BG)
+        right.pack(side="left", fill="both", expand=True, padx=(px(10), 0))
+        self.meta = tk.Label(right, bg=BG, fg=ACCENT, font=(FONT, 9, "bold"), anchor="w",
+                             justify="left", wraplength=px(300))
+        self.meta.pack(fill="x")
+        self.preview = ScrolledText(right, wrap="word", bg=FIELD, fg=FG, relief="flat",
+                                    borderwidth=0, highlightthickness=1,
+                                    highlightbackground=BORDER, padx=px(8), pady=px(6),
+                                    font=(FONT, 9), width=30)
+        self.preview.pack(fill="both", expand=True, pady=(px(4), 0))
+        self.preview.configure(state="disabled")
+
+        bar = tk.Frame(w, bg=BG)
+        bar.pack(fill="x", padx=px(14), pady=(px(6), px(12)))
+        self.btn_catat = ui.Pill(bar, "Catat (ringkasan)", self.make_notes, kind="primary",
+                                 size=9, pady=6)
+        self.btn_catat.pack(side="left")
+        ui.Pill(bar, "Salin", self.copy, kind="secondary", size=9, pady=6).pack(
+            side="left", padx=(px(6), 0))
+        ui.Pill(bar, "Simpan .md…", self.save, kind="secondary", size=9, pady=6).pack(
+            side="left", padx=(px(6), 0))
+        ui.Pill(bar, "Hapus semua", self.clear_all, kind="ghost", size=9, pady=6).pack(
+            side="left", padx=(px(6), 0))
+        ui.Pill(bar, "Tutup", self.close, kind="ghost", size=9, pady=6).pack(side="right")
+        self.status = tk.Label(bar, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
+        self.status.pack(side="left", padx=px(10), fill="x", expand=True)
+
+        self.refresh()
+
+    # ---------- daftar ----------
+    def refresh(self):
+        self.entries = store.search(self.v_q.get())
+        self.list.delete(0, "end")
+        for e in self.entries:
+            head = f"{e.get('ts', '')[:16]}  ·  {store.label(e.get('kind', ''))}"
+            self.list.insert("end", f"{head}  ·  {store.preview(e.get('question', ''), 40)}")
+        total, shown = store.count(), len(self.entries)
+        self.count_lbl.config(text=(f"{shown} dari {total} entri" if self.v_q.get().strip()
+                                    else f"{total} entri tersimpan"))
+        if self.entries:
+            self.list.selection_set(0)
+            self._on_pick()
+        else:
+            self.sel = None
+            self._set_preview("Belum ada riwayat.\n\nSetiap jawaban (scan, chat, tulis ulang) "
+                              "otomatis tersimpan di sini — hanya teksnya, gambar tidak disimpan.")
+
+    def _on_pick(self):
+        cur = self.list.curselection()
+        if not cur:
+            return
+        self.sel = self.entries[cur[0]]
+        e = self.sel
+        self.meta.config(text=f"{store.label(e.get('kind', ''))} · {e.get('ts', '')}"
+                              f" · {ai.fmt_tokens(e.get('tokens', 0))} token")
+        self._set_preview(f"{e.get('question', '')}\n\n{e.get('answer', '')}")
+
+    def _set_preview(self, text: str):
+        self.preview.configure(state="normal")
+        self.preview.delete("1.0", "end")
+        self.preview.insert("1.0", text)
+        self.preview.configure(state="disabled")
+
+    # ---------- aksi ----------
+    def copy(self):
+        if not self.sel:
+            self.set_status("Pilih salah satu entri dulu.", AMBER)
+            return
+        self.app.root.clipboard_clear()
+        self.app.root.clipboard_append(self.sel.get("answer", ""))
+        self.app.root.update()
+        self.set_status("Jawaban tersalin ✓", GREEN)
+
+    def save(self):
+        if not self.sel:
+            self.set_status("Pilih salah satu entri dulu.", AMBER)
+            return
+        self.win.attributes("-topmost", False)
+        try:
+            target = filedialog.asksaveasfilename(
+                parent=self.win, title="Simpan jawaban", defaultextension=".md",
+                initialfile=time.strftime("jawaban-%Y%m%d-%H%M") + ".md",
+                filetypes=[("Markdown", "*.md"), ("Semua file", "*.*")])
+            if target:
+                Path(target).write_text(
+                    f"# {self.sel.get('question', '')}\n\n{self.sel.get('answer', '')}\n",
+                    encoding="utf-8")
+                self.set_status(f"Tersimpan: {target}", GREEN)
+        except Exception as e:  # noqa: BLE001
+            log.exception("Gagal menyimpan riwayat")
+            self.set_status(f"Gagal menyimpan: {e}", RED)
+        finally:
+            self.win.attributes("-topmost", True)
+
+    def make_notes(self):
+        if not self.sel:
+            self.set_status("Pilih salah satu entri dulu.", AMBER)
+            return
+        self.btn_catat.config(state="disabled")
+        self.set_status("Menyusun catatan…", AMBER)
+        self.app.make_notes(self.sel)
+
+    def notes_done(self, ok: bool, msg: str):
+        self.btn_catat.config(state="normal")
+        self.set_status(msg, GREEN if ok else RED)
+
+    def clear_all(self):
+        n = store.count()
+        if not n:
+            self.set_status("Riwayat sudah kosong.", MUTED)
+            return
+        self.win.attributes("-topmost", False)
+        try:
+            yes = messagebox.askyesno(
+                "Hapus riwayat", f"Hapus semua {n} entri riwayat?\nTindakan ini tidak bisa "
+                                 "dibatalkan.", parent=self.win)
+        finally:
+            self.win.attributes("-topmost", True)
+        if yes:
+            store.clear()
+            self.refresh()
+            self.set_status("Riwayat dihapus.", MUTED)
+
+    def set_status(self, msg: str, color=None):
+        self.status.config(text=msg, fg=color or MUTED)
+
+    def close(self):
+        self.app.history_win = None
+        self.win.destroy()
+
+
 # ============================== PENGATURAN ==============================
 class SettingsWindow:
     def __init__(self, app: "App"):
@@ -2649,6 +2927,8 @@ class SettingsWindow:
         self._check("Cek update otomatis saat program dibuka", self.v_upd)
         self.v_autoupd = tk.BooleanVar(value=bool(cfg["auto_update"]))
         self._check("Pasang update otomatis (program restart sendiri)", self.v_autoupd)
+        self.v_hist = tk.BooleanVar(value=bool(cfg["save_history"]))
+        self._check("Simpan riwayat jawaban (hanya teks, tanpa gambar)", self.v_hist)
         vf = tk.Frame(frm, bg=BG)
         vf.grid(row=self.row, column=0, columnspan=2, sticky="w", pady=(px(4), 0))
         tk.Label(vf, text=f"Floating AI v{__version__}", bg=BG, fg=MUTED, font=(FONT, 8)).pack(side="left")
@@ -2795,6 +3075,7 @@ class SettingsWindow:
         cfg["auto_copy"] = bool(self.v_copy.get())
         cfg["check_updates"] = bool(self.v_upd.get())
         cfg["auto_update"] = bool(self.v_autoupd.get())
+        cfg["save_history"] = bool(self.v_hist.get())
         cfg["theme"] = self.v_theme.get()
         cfg.data.update(hk)
 
@@ -2847,6 +3128,7 @@ class App:
         self.update_dialog = None
         self.onboarding = None
         self.changelog_win = None
+        self.history_win = None
         self.update_busy = False
         self.conv_busy = False
         self.rw_busy = False
@@ -2928,6 +3210,15 @@ class App:
         self.cfg["tokens_used"] = int(self.cfg["tokens_used"] or 0) + n
         self.overlay.refresh_engine()
 
+    def record(self, kind: str, question: str, answer: str, mode: str = "", tokens: int = 0):
+        """Simpan jawaban ke riwayat lokal (bisa dimatikan di Pengaturan)."""
+        if not self.cfg["save_history"]:
+            return
+        try:
+            store.add(kind, question, answer, mode, tokens)
+        except Exception:  # noqa: BLE001
+            log.exception("Gagal menyimpan riwayat")
+
     def _refresh_overlay_rect(self):
         """Simpan kotak jendela (koordinat layar) agar pemantau realtime mengabaikan area itu."""
         try:
@@ -2984,6 +3275,7 @@ class App:
             pystray.MenuItem("Auto scan (pindai saat menggulir)", put("autoscan_toggle"),
                              checked=lambda item: bool(self.autoscan)),
             pystray.MenuItem("Chat (kirim file)…", put("open_chat")),
+            pystray.MenuItem("Riwayat jawaban…", put("history")),
             pystray.MenuItem("Converter file…", put("open_convert")),
             pystray.MenuItem("Tulis ulang (parafrase / humanize)…", put("open_rewrite")),
             pystray.MenuItem("Tampilkan / sembunyikan", put("toggle"), default=True),
@@ -3112,6 +3404,53 @@ class App:
                 self.changelog_win = None
         self.changelog_win = ChangelogDialog(self, entries, title)
 
+    # ---------- riwayat & catatan ----------
+    def show_history(self):
+        if self.history_win is not None:
+            try:
+                self.history_win.win.lift()
+                return
+            except tk.TclError:
+                self.history_win = None
+        self.history_win = HistoryDialog(self)
+
+    def make_notes(self, entry: dict):
+        """Susun catatan belajar rapi dari satu entri riwayat, lalu simpan ke file .md."""
+        key = self.cfg.api_key()
+        if not key:
+            post(("notes_result", False, "API key belum diisi.", None))
+            return
+        threading.Thread(target=self._notes_worker, daemon=True,
+                         args=(entry, self.ai_spec())).start()
+
+    def _notes_worker(self, entry: dict, spec):
+        t0 = time.time()
+        try:
+            client = self.get_client(spec)
+            prompt = (CATAT_PROMPT + "\n\nMATERI:\n\"\"\"\n"
+                      f"{entry.get('answer', '')[:12000]}\n\"\"\"")
+            resp = client.models.generate_content(model=client.model, contents=prompt)
+            notes = (resp.text or "").strip()
+            if not notes:
+                raise ValueError("Gemini tidak mengembalikan catatan. Coba lagi.")
+            folder = Path.home() / "Documents" / "FloatingAI"
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / time.strftime("catatan-%Y%m%d-%H%M%S.md")
+            head = f"# Catatan {time.strftime('%d %B %Y %H:%M')}\n\n"
+            src = entry.get("question", "")
+            path.write_text(head + (f"> Sumber: {src}\n\n" if src else "") + notes + "\n",
+                            encoding="utf-8")
+            post(("notes_result", True, f"Catatan tersimpan: {path.name} ({time.time() - t0:.1f} dtk)",
+                  resp.usage))
+            if self.cfg["save_history"]:
+                store.add("catat", src or "Catatan", notes, mode=self.cfg["tier"],
+                          tokens=(resp.usage or {}).get("total", 0))
+        except ValueError as e:
+            post(("notes_result", False, str(e), None))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Gagal membuat catatan")
+            post(("notes_result", False, friendly_error(e), None))
+
     def apply_theme(self, key: str):
         """Ganti tema langsung: bangun ulang jendela utama dengan warna baru dan isi yang sama."""
         if key == theme.cur.key:
@@ -3195,6 +3534,10 @@ class App:
                 trim_memory()
         elif kind == "open_chat":
             self.open_chat()
+        elif kind == "chat_delta":
+            if self.overlay.view != "chat":
+                self.overlay.show_view("chat")
+            self.overlay.chatp.append_stream(ev[1])
         elif kind == "chat_answer":
             self.chat_busy = False
             usage = ev[4] if len(ev) > 4 else None
@@ -3202,6 +3545,17 @@ class App:
             self.overlay.chatp.show_answer(ev[1], ev[2], ev[3], usage)
             self.overlay.show()
             self.overlay.show_view("chat")
+            if ev[2]:
+                self.record("chat", ev[5] if len(ev) > 5 else "", ev[1],
+                            mode=self.cfg["tier"], tokens=(usage or {}).get("total", 0))
+        elif kind == "history":
+            self.show_history()
+        elif kind == "notes_result":
+            if self.history_win is not None:
+                self.history_win.notes_done(ev[1], ev[2])
+            else:
+                self._notify(ev[2])
+            self.add_tokens(ev[3] if len(ev) > 3 else None)
         elif kind == "open_convert":
             self.open_converter()
         elif kind == "open_rewrite":
@@ -3216,14 +3570,21 @@ class App:
             self.open_settings()
         elif kind == "autostart":
             self.toggle_autostart()
+        elif kind == "answer_delta":
+            self.overlay.append_stream(ev[1])
         elif kind == "answer":
             self.busy = False
             if len(ev) > 4:
                 self.chat = ev[4]
             usage = ev[5] if len(ev) > 5 else None
             self.add_tokens(usage)
-            self.overlay.show_answer(ev[1], ev[2], ev[3], usage)
+            self.overlay.finish_stream(ev[1], ev[2], ev[3], usage)
             self.overlay.show()
+            if ev[2]:
+                kind_ = getattr(self, "_ask_kind", "scan")
+                label = ("Scan area" if kind_ == "area" else "Scan layar")
+                self.record(kind_, f"{label} · {MODES[self.cfg['mode']][0]}", ev[1],
+                            mode=self.cfg["tier"], tokens=(usage or {}).get("total", 0))
         elif kind == "followup_answer":
             self.busy = False
             usage = ev[4] if len(ev) > 4 else None
@@ -3239,6 +3600,10 @@ class App:
             self.overlay.rw.show_result(*ev[1:6])
             self.overlay.show()
             self.overlay.show_view("rewrite")
+            if ev[2]:                       # simpan hasil tulis ulang ke riwayat
+                self.record("rewrite", ev[7] if len(ev) > 7 else "", ev[1],
+                            mode=self.overlay.rw.sel_style.get(),
+                            tokens=(usage or {}).get("total", 0))
         elif kind == "convert_result":
             self.conv_busy = False
             self.add_tokens(ev[3] if len(ev) > 3 else None)
@@ -3350,9 +3715,10 @@ class App:
                 img = prepare_image(frame)
                 frame.close()
             else:                               # mode gulir: potret sekarang
-                self.overlay.hide(persist=False)
-                self.root.update()
-                time.sleep(0.08)
+                if not getattr(self.overlay, "no_capture", False):
+                    self.overlay.hide(persist=False)
+                    self.root.update()
+                    time.sleep(0.08)
                 raw = grab_screen()
                 img = prepare_image(raw)        # hanya di memori, tidak pernah ditulis ke disk
                 raw.close()                     # buffer layar penuh dilepas segera
@@ -3415,9 +3781,13 @@ class App:
             self.open_settings()
             return
         self.busy = True
-        self.overlay.hide(persist=False)   # sembunyikan agar tidak ikut ter-screenshot
-        self.root.update()
-        time.sleep(0.12)
+        self._ask_area = bool(area)
+        if getattr(self.overlay, "no_capture", False):
+            self.root.update()             # jendela dikecualikan dari screenshot: tak perlu disembunyikan
+        else:
+            self.overlay.hide(persist=False)   # cara lama: sembunyikan agar tidak ikut ter-screenshot
+            self.root.update()
+            time.sleep(0.12)
         try:
             raw = grab_screen()
             if area:
@@ -3449,7 +3819,8 @@ class App:
 
     def _submit(self, img):
         self.chat = None
-        self.overlay.begin_processing()
+        self._ask_kind = "area" if getattr(self, "_ask_area", False) else "scan"
+        self.overlay.begin_streaming()
         self.overlay.show()
         prompt = MODES[self.cfg["mode"]][1] + NO_MD
         threading.Thread(target=self._worker, daemon=True,
@@ -3460,12 +3831,28 @@ class App:
         try:
             client = self.get_client(spec)
             chat = client.chats.create(model=client.model)
-            resp = chat.send_message([img, prompt])
+            resp = chat.send_message_stream([img, prompt], self._delta_poster())
             text = clean_markdown(resp.text or "") or "(Tidak ada teks yang dikembalikan.)"
             post(("answer", text, True, time.time() - t0, chat, resp.usage))
         except Exception as e:  # noqa: BLE001
             log.exception("Panggilan AI gagal")
             post(("answer", friendly_error(e), False, time.time() - t0))
+
+    def _delta_poster(self, gap: float = 0.06, event: str = "answer_delta"):
+        """Buat callback yang mengirim potongan jawaban ke UI, dibatasi ~16×/detik."""
+        state = {"last": 0.0, "buf": []}
+
+        def on_delta(piece):
+            state["buf"].append(piece)
+            now = time.monotonic()
+            if now - state["last"] >= gap:
+                state["last"] = now
+                post((event, "".join(state["buf"])))
+                state["buf"].clear()
+        return on_delta
+
+    def _chat_delta_poster(self, gap: float = 0.08):
+        return self._delta_poster(gap, "chat_delta")
 
     def send_followup(self, text: str):
         if self.busy:
@@ -3564,11 +3951,11 @@ class App:
             if labels:
                 contents.append("Lampiran yang dikirim: " + "; ".join(labels) + ".")
 
-            resp = self.chat_ai.send_message(contents)
+            resp = self.chat_ai.send_message_stream(contents, self._chat_delta_poster())
             out = clean_markdown(resp.text or "").strip() or "(Tidak ada jawaban.)"
-            post(("chat_answer", out, True, time.time() - t0, resp.usage))
+            post(("chat_answer", out, True, time.time() - t0, resp.usage, text))
         except ValueError as e:                     # kesalahan yang bisa dijelaskan
-            post(("chat_answer", str(e), False, time.time() - t0, None))
+            post(("chat_answer", str(e), False, time.time() - t0, None, text))
         except Exception as e:  # noqa: BLE001
             log.exception("Chat gagal")
             post(("chat_answer", friendly_error(e), False, time.time() - t0, None))
@@ -3639,7 +4026,7 @@ class App:
             out = rw.rewrite_text(client, client.model, text, mode, style, lang,
                                   progress=lambda i, n: post(("rewrite_progress", i, n)))
             post(("rewrite_result", out, True, time.time() - t0,
-                        rw.word_count(text), rw.word_count(out), client.usage_total))
+                        rw.word_count(text), rw.word_count(out), client.usage_total, text))
         except ValueError as e:                            # kesalahan yang bisa dijelaskan ke pengguna
             post(("rewrite_result", str(e), False, time.time() - t0, 0, 0))
         except Exception as e:  # noqa: BLE001

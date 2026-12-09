@@ -5,6 +5,17 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.13.0] - 2026-12-09
+### Ditambahkan
+- **Jawaban muncul bertahap (streaming).** Tab **Tanya** dan **Chat** kini menampilkan jawaban kata-per-kata begitu Gemini mulai menjawab, jadi tidak ada lagi layar kosong yang menunggu. Kalau server tidak mendukung streaming, program otomatis kembali ke cara biasa.
+- **Riwayat jawaban tersimpan.** Semua jawaban (scan layar, scan area, chat, tulis ulang) otomatis dicatat ke `%APPDATA%\FloatingAI\history.jsonl` sehingga bisa dibuka lagi setelah program ditutup. Tombol jam di header (atau menu tray **Riwayat jawaban…**) membuka daftar dengan **pencarian**, pratinjau, **Salin**, **Simpan .md…**, dan **Hapus semua**. Hanya teks yang disimpan — **gambar layar tidak pernah disimpan**. Bisa dimatikan di Pengaturan.
+- **Tombol "Catat" (ringkasan belajar).** Dari satu entri riwayat, Gemini menyusun catatan belajar rapi (poin kunci, istilah penting, "Ingat") dan langsung menyimpannya sebagai `.md` di `Documents\FloatingAI`.
+### Diubah — performa
+- **Scan lebih cepat & tidak berkedip.** Jendela program kini dikecualikan dari tangkapan layar (Windows 10 2004+), jadi tidak perlu disembunyikan dan tidak perlu menunggu animasi sebelum memotret. Bila sistem tidak mendukung, cara lama tetap dipakai otomatis.
+- Riwayat chat dibatasi 12 giliran dan berkas riwayat dirotasi (600 entri / 3 MB) agar pemakaian RAM dan disk tetap kecil.
+### Catatan
+- Riwayat bersifat lokal dan bisa dihapus kapan saja. Jangan simpan jawaban yang berisi data sensitif, atau matikan opsi **Simpan riwayat jawaban** di Pengaturan.
+
 ## [3.12.1] - 2026-12-09
 ### Diubah
 - **Kembali ke Google Gemini saja.** Fitur "deteksi otomatis penyedia" (v3.11.0) dihapus karena banyak cacat: penyedia bisa salah tebak, `base_url` lama tertinggal, dan model tidak cocok dengan endpoint. Pengaturan → **Koneksi Gemini** sekarang hanya berisi API key, tingkat biaya, dan model — sederhana dan tidak bisa salah.

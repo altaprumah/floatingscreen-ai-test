@@ -150,12 +150,16 @@ class Client:
                 pass
         self._conn = None
 
+    def _headers(self, data=None) -> dict:
+        h = {"Content-Type": "application/json", "User-Agent": "FloatingAI",
+             "x-goog-api-key": self.api_key}
+        if data is not None:
+            h["Content-Length"] = str(len(data))
+        return h
+
     def _request(self, method: str, path: str, body=None) -> dict:
         data = json.dumps(body).encode("utf-8") if body is not None else None
-        headers = {"Content-Type": "application/json", "User-Agent": "FloatingAI",
-                   "x-goog-api-key": self.api_key}
-        if data is not None:
-            headers["Content-Length"] = str(len(data))
+        headers = self._headers(data)
         with self._lock:                      # satu koneksi dipakai bergantian antar-thread
             for attempt in range(3):
                 try:
@@ -228,6 +232,98 @@ class Client:
         for k in ("prompt", "completion", "total"):
             self.usage_total[k] += int(resp.usage.get(k, 0) or 0)
 
+    # ---------- jawaban bertahap (streaming) ----------
+    def generate_stream(self, model: str, contents: list, on_delta=None) -> Response:
+        """Minta jawaban bertahap; on_delta(potongan) dipanggil tiap potongan teks tiba.
+
+        Memakai endpoint SSE (streamGenerateContent?alt=sse). Kalau server tidak mendukung
+        streaming, otomatis jatuh ke cara biasa (satu jawaban utuh) agar fitur tetap jalan.
+        """
+        body = {"contents": contents, "generationConfig": self._generation_config()}
+        data = json.dumps(body).encode("utf-8")
+        path = self.PREFIX + f"/{_model_path(model)}:streamGenerateContent?alt=sse"
+        text, usage, finish = [], {}, None
+        with self._lock:                    # satu koneksi dipakai bergantian antar-thread
+            resp = None
+            for attempt in range(3):
+                try:
+                    conn = self._connection()
+                    conn.request("POST", path, body=data, headers=self._headers(data))
+                    resp = conn.getresponse()
+                    break
+                except (OSError, http.client.HTTPException) as e:
+                    self.close()
+                    if attempt < 2:
+                        time.sleep(0.3 * (attempt + 1))
+                        continue
+                    raise ConnectionError(f"connect error: {e}") from None
+            if resp is None:                # pragma: no cover
+                raise ConnectionError("connect error: gagal memulai streaming")
+            if resp.status >= 400:
+                raw = resp.read().decode("utf-8", "replace")
+                self.close()
+                raise self._error_from(resp.status, raw)
+            try:
+                while True:
+                    line = resp.readline()
+                    if not line:            # koneksi selesai
+                        break
+                    line = line.strip()
+                    if not line or line.startswith(b":"):
+                        continue
+                    if not line.startswith(b"data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload in (b"[DONE]", b""):
+                        continue
+                    try:
+                        chunk = json.loads(payload)
+                    except ValueError:
+                        continue
+                    cands = chunk.get("candidates") or []
+                    if cands:
+                        finish = cands[0].get("finishReason") or finish
+                        for p in ((cands[0].get("content") or {}).get("parts") or []):
+                            piece = p.get("text") if isinstance(p, dict) else None
+                            if piece:
+                                text.append(piece)
+                                if on_delta:
+                                    on_delta(piece)
+                    if chunk.get("usageMetadata"):
+                        usage = chunk["usageMetadata"]
+            finally:
+                try:
+                    resp.read()             # habiskan sisa body agar koneksi bisa dipakai ulang
+                except Exception:  # noqa: BLE001
+                    self.close()
+        out = "".join(text)
+        if not out:                         # server menolak SSE -> pakai cara biasa
+            return self._generate(model, contents)
+        u = usage or {}
+        used = {"prompt": u.get("promptTokenCount") or 0,
+                "completion": u.get("candidatesTokenCount") or 0,
+                "total": u.get("totalTokenCount") or 0}
+        if not used["total"]:
+            used["total"] = used["prompt"] + used["completion"]
+        r = Response(out, used, model, finish)
+        self._count(r)
+        return r
+
+    @staticmethod
+    def _error_from(status: int, raw: str) -> AIError:
+        """Ubah body error HTTP menjadi AIError (dipakai jalur streaming)."""
+        try:
+            err = json.loads(raw).get("error") or {}
+        except ValueError:
+            err = {}
+        if not isinstance(err, dict):
+            err = {"message": str(err)}
+        code = int(err.get("code") or status)
+        msg = str(err.get("message") or raw[:200] or "HTTP %d" % status).replace("'", "’")
+        st = (err.get("status")
+              or http.client.responses.get(status, "HTTP_%d" % status).upper().replace(" ", "_"))
+        return AIError(code, st, msg)
+
     # ---------- tes koneksi ----------
     def ping(self) -> str:
         """Pastikan key & model hidup: baca daftar model, lalu minta satu kata."""
@@ -252,6 +348,10 @@ class _Models:
 
     def generate_content(self, model: str, contents) -> Response:
         return self._c._generate(model, [{"role": "user", "parts": to_parts(contents)}])
+
+    def generate_content_stream(self, model: str, contents, on_delta=None) -> Response:
+        return self._c.generate_stream(model, [{"role": "user", "parts": to_parts(contents)}],
+                                       on_delta)
 
     def list(self):
         data = self._c._request("GET", "/models?pageSize=50")
@@ -282,11 +382,24 @@ class Chat:
         self.usage = {"prompt": 0, "completion": 0, "total": 0}
 
     def send_message(self, message) -> Response:
-        user = {"role": "user", "parts": to_parts(message)}
-        contents = self.history + [user]
-        resp = self._client._generate(self._model, contents)
+        user = self._user(message)
+        return self._after(user, self._client._generate(self._model, self.history + [user]))
+
+    def send_message_stream(self, message, on_delta=None) -> Response:
+        """Seperti send_message, tetapi jawaban dikirim bertahap lewat on_delta()."""
+        user = self._user(message)
+        return self._after(user, self._client.generate_stream(
+            self._model, self.history + [user], on_delta))
+
+    # ---------- bantu ----------
+    @staticmethod
+    def _user(message) -> dict:
+        return {"role": "user", "parts": to_parts(message)}
+
+    def _after(self, user: dict, resp: Response) -> Response:
+        """Simpan giliran (user + jawaban) ke riwayat, dipangkas; akumulasi token."""
         if resp.text:                                    # riwayat hanya bertambah jika ada jawaban
-            self.history = contents + [{"role": "model", "parts": [{"text": resp.text}]}]
+            self.history = self.history + [user, {"role": "model", "parts": [{"text": resp.text}]}]
             if len(self.history) > MAX_HISTORY:          # buang giliran terlama (termasuk gambarnya)
                 self.history = self.history[-MAX_HISTORY:]
                 self.history[0] = {"role": "user",
