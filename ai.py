@@ -10,8 +10,9 @@ Bentuk API meniru yang dipakai program:
     client.models.list()
     client.chats.create(model=...).send_message(...)
 
-Catatan performa: untuk model "flash" kami mengirim thinkingConfig.thinkingBudget = 0 agar Gemini
-tidak "berpikir panjang" lebih dulu (itu yang dulu membuat jawaban 3 detik menjadi 10 detik).
+Catatan performa: model Gemini 3 ke atas dikirimi `thinkingConfig.thinkingLevel` = MINIMAL/LOW
+agar Gemini tidak "berpikir panjang" lebih dulu (itu yang dulu membuat jawaban 3 detik menjadi
+10 detik). Bila server menolak setelan itu (400), permintaan diulang sekali tanpa setelan tersebut.
 
 Modul ini tidak bergantung pada tkinter. Pillow hanya diimpor saat ada gambar dikirim.
 """
@@ -27,14 +28,21 @@ BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_TIMEOUT = 90
 RETRY_CODES = (500, 502, 503, 504)      # gangguan sementara; 429 (kuota) tidak diulang
 
-# Tingkat biaya/kualitas -> model Gemini 3.5.
-TIERS = {"hemat": "Hemat", "standar": "Standar", "tinggi": "Tinggi"}
-MODELS = {"hemat": "gemini-3.5-flash-lite",
-          "standar": "gemini-3.5-flash",
-          "tinggi": "gemini-3.5-pro"}
+# Hanya satu tingkat: Standar (seimbang antara cepat, mutu, dan biaya).
+# Tiga tingkat lama (Hemat/Standar/Tinggi) dihapus supaya tidak ada lagi pilihan yang
+# membuat model tidak cocok / ditolak server.
+DEFAULT_TIER = "standar"
+TIERS = {"standar": "Standar"}
+MODELS = {"standar": "gemini-3.6-flash"}
 
-# Batas panjang jawaban per tingkat. Lebih kecil = lebih cepat & lebih hemat token.
-MAX_OUTPUT = {"hemat": 800, "standar": 1400, "tinggi": 2400}
+# Batas panjang jawaban. Lebih kecil = lebih cepat & lebih hemat token.
+MAX_OUTPUT = {"standar": 1400}
+
+# Tingkat "berpikir" (thinkingConfig.thinkingLevel) per model. Gemini 3 ke atas memakai
+# thinkingLevel; angka thinkingBudget hanya untuk model generasi lama dan ditolak (400)
+# oleh model baru. MINIMAL/LOW = jawaban keluar jauh lebih cepat.
+FAST_THINKING = {"lite": "MINIMAL"}       # model *-lite: paling ringan
+DEFAULT_THINKING = "LOW"                  # model flash/pro: tetap cepat
 
 # Riwayat chat dibatasi agar gambar lama tidak menumpuk di memori.
 MAX_HISTORY = 12
@@ -53,11 +61,21 @@ GeminiError = AIError
 
 
 def model_for(tier: str) -> str:
-    return MODELS.get(tier) or MODELS["standar"]
+    """Model bawaan untuk satu tingkat. Nilai lama/asing otomatis jatuh ke Standar."""
+    return MODELS.get(tier) or MODELS[DEFAULT_TIER]
 
 
 def tier_label(tier: str) -> str:
-    return TIERS.get(tier, TIERS["standar"])
+    return TIERS.get(tier, TIERS[DEFAULT_TIER])
+
+
+def thinking_level(model: str) -> str:
+    """Tingkat berpikir paling ringan untuk model ini (supaya jawaban cepat keluar)."""
+    m = (model or "").lower()
+    for key, level in FAST_THINKING.items():
+        if key in m:
+            return level
+    return DEFAULT_THINKING
 
 
 def fmt_tokens(n) -> str:
@@ -120,15 +138,18 @@ class Client:
     SCHEME = "https"
     PREFIX = "/v1beta"
 
-    def __init__(self, api_key: str = "", model: str = "", tier: str = "hemat",
+    def __init__(self, api_key: str = "", model: str = "", tier: str = DEFAULT_TIER,
                  timeout: int = DEFAULT_TIMEOUT, max_output: int = None):
         self.api_key = (api_key or "").strip()
         if not self.api_key:
             raise ValueError("API key kosong.")
-        self.tier = tier if tier in TIERS else "hemat"
+        self.tier = tier if tier in TIERS else DEFAULT_TIER
         self.model = (model or "").strip() or model_for(self.tier)
         self.timeout = timeout
         self.max_output = int(max_output or MAX_OUTPUT.get(self.tier, 1400))
+        # Bila server menolak thinkingConfig (400), setelan itu dimatikan sekali lalu
+        # permintaan diulang otomatis — API key tetap bisa dipakai tanpa error.
+        self.thinking_ok = True
         self.usage_total = {"prompt": 0, "completion": 0, "total": 0, "calls": 0}
         self.models, self.chats = _Models(self), _Chats(self)
         self._conn = None
@@ -197,22 +218,43 @@ class Client:
         return r.status, raw
 
     # ---------- parameter generasi (kecepatan & biaya) ----------
-    def _generation_config(self) -> dict:
+    def _generation_config(self, thinking: bool = None) -> dict:
+        """Setelan generasi: jawaban pendek + berpikir ringan (paling cepat)."""
         cfg = {"temperature": 0.2, "maxOutputTokens": self.max_output}
-        if "flash" in self.model.lower():   # model flash: matikan "thinking" -> jauh lebih cepat
-            cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        use = self.thinking_ok if thinking is None else thinking
+        if use:                                  # thinkingLevel: MINIMAL/LOW -> jauh lebih cepat
+            cfg["thinkingConfig"] = {"thinkingLevel": thinking_level(self.model)}
         return cfg
+
+    def _thinking_fallback(self, err: "AIError") -> bool:
+        """True bila error 400 bisa diatasi dengan mematikan thinkingConfig."""
+        if not self.thinking_ok or getattr(err, "code", 0) != 400:
+            return False
+        self.thinking_ok = False                 # jangan kirim lagi untuk klien ini
+        return True
 
     # ---------- minta jawaban ----------
     def _generate(self, model: str, contents: list) -> Response:
-        raw = self._request("POST", f"/{_model_path(model)}:generateContent",
-                            {"contents": contents, "generationConfig": self._generation_config()})
+        raw = self._generate_raw(model, contents)
         resp = self._parse(raw, model)
         reason = (raw.get("promptFeedback") or {}).get("blockReason")
         if reason and not resp.text:
             raise AIError(400, "BLOCKED", f"Permintaan diblokir oleh Gemini ({reason}).")
         self._count(resp)
         return resp
+
+    def _generate_raw(self, model: str, contents: list) -> dict:
+        """POST generateContent; bila thinkingConfig ditolak (400), ulangi tanpa setelan itu."""
+        path = f"/{_model_path(model)}:generateContent"
+        body = {"contents": contents, "generationConfig": self._generation_config()}
+        try:
+            return self._request("POST", path, body)
+        except AIError as e:
+            if not self._thinking_fallback(e):
+                raise
+            body = {"contents": contents,
+                    "generationConfig": self._generation_config(thinking=False)}
+            return self._request("POST", path, body)
 
     @staticmethod
     def _parse(raw: dict, model: str) -> Response:
@@ -239,7 +281,18 @@ class Client:
 
         Memakai endpoint SSE (streamGenerateContent?alt=sse). Kalau server tidak mendukung
         streaming, otomatis jatuh ke cara biasa (satu jawaban utuh) agar fitur tetap jalan.
+        Bila server menolak thinkingConfig (400), permintaan diulang sekali tanpa setelan itu
+        supaya API key tetap terpakai.
         """
+        try:
+            return self._stream_once(model, contents, on_delta, cancel_event)
+        except AIError as e:
+            if not self._thinking_fallback(e):
+                raise
+            return self._stream_once(model, contents, on_delta, cancel_event)
+
+    def _stream_once(self, model: str, contents: list, on_delta=None,
+                     cancel_event=None) -> Response:
         body = {"contents": contents, "generationConfig": self._generation_config()}
         data = json.dumps(body).encode("utf-8")
         path = self.PREFIX + f"/{_model_path(model)}:streamGenerateContent?alt=sse"
@@ -335,10 +388,13 @@ class Client:
 
     # ---------- tes koneksi ----------
     def ping(self) -> str:
-        """Pastikan key & model hidup: baca daftar model, lalu minta satu kata."""
-        self.models.list()
+        """Pastikan key & model hidup: minta satu kata (paling ringan & cepat).
+
+        Daftar model tidak dibaca lagi di sini karena `start_connection_test()` sudah
+        melakukannya — satu permintaan lebih sedikit berarti tes terasa lebih cepat.
+        """
         resp = self.models.generate_content(model=self.model,
-                                            contents="Balas hanya dengan satu kata: OK")
+                                           contents="Balas hanya dengan satu kata: OK")
         return resp.model or self.model
 
 

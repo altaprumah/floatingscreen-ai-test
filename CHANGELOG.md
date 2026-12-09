@@ -5,6 +5,38 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.16.0] - 2026-12-09
+### Diperbaiki — API key ditolak (400 INVALID_ARGUMENT)
+- **"API key dikenali ✓, tetapi pemanggilan model ditolak" sudah tidak muncul lagi.** Penyebabnya
+  program mengirim `thinkingConfig.thinkingBudget = 0`, setelan yang **tidak didukung** model Gemini 3
+  ke atas (hanya menerima `thinkingLevel`) sehingga server membalas `400 INVALID_ARGUMENT` — bukan
+  karena API key-nya salah. Kini yang dikirim adalah `thinkingConfig.thinkingLevel`:
+  `MINIMAL` untuk model `*-lite`, `LOW` untuk model lain.
+- **Cadangan otomatis.** Bila server tetap menolak setelan berpikir itu, permintaan diulang **sekali**
+  tanpa setelan tersebut, jadi scan, chat, dan tes koneksi tetap berjalan apa pun model yang dipakai.
+- **Pesan error 400 lebih jelas:** menyarankan mengosongkan kolom **Model** di Pengaturan lalu klik
+  **Tes koneksi** (program otomatis memakai model bawaan).
+### Diubah — satu tingkat saja (Standar)
+- **Pilihan tingkat Hemat / Standar / Tinggi dihapus.** Sekarang hanya satu tingkat: **Standar**
+  (`gemini-3.6-flash`), sehingga tidak ada lagi kombinasi tingkat + model yang ditolak server.
+  Pengaturan → **AI & Model** kini berisi API key, satu baris keterangan model, dan kolom **Model**.
+- **Config lama dirapikan otomatis** saat program dibuka: `tier` `hemat`/`tinggi` → `standar`, dan
+  model bawaan lama (`gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.5-pro`) →
+  `gemini-3.6-flash`. Model yang Anda tulis sendiri **tidak** diubah; kosongkan kolomnya bila ingin
+  kembali ke bawaan.
+- **Panduan (onboarding) dan Tes koneksi** memakai tingkat Standar yang sama.
+### Performa — jawaban scan lebih cepat
+- **Gemini tidak lagi "berpikir panjang" lebih dulu.** Bawaan model flash adalah `MEDIUM`; kini
+  diturunkan ke `MINIMAL`/`LOW`, sehingga jawaban mulai mengalir jauh lebih cepat.
+- **Model `gemini-3.5-flash` sudah deprecated** (otomatis dialihkan Google ke `gemini-3.6-flash`), jadi
+  bawaan baru memakai `gemini-3.6-flash` agar tidak ada pengalihan tersembunyi.
+- **Tes koneksi lebih ringan:** daftar model tidak lagi dibaca dua kali.
+### Catatan
+- Unit test baru `tests/test_ai_client.py` (12 test: satu tingkat, `thinkingLevel`, cadangan saat 400,
+  dan migrasi config) — total kini **76 test**.
+- Setelah memperbarui, buka Pengaturan → **AI & Model** lalu klik **Tes koneksi** sekali untuk
+  memastikan koneksi sehat.
+
 ## [3.15.0] - 2026-12-09
 ### Diubah — tampilan baru "Obsidian Glass"
 - **Tema bawaan berganti** dari Matte Indigo menjadi **Obsidian Glass**: hitam kebiruan lebih pekat dengan aksen indigo-periwinkle yang lebih lembut. Semua tema tetap lulus uji kontras WCAG (dijaga oleh unit test baru).

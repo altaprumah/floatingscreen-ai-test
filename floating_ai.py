@@ -50,7 +50,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.15.0"
+__version__ = "3.16.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -93,7 +93,7 @@ DEFAULTS = {
     "auto_scan_mode": "realtime",
     "auto_scan_delay": 0.5,
     "auto_scan_max": 10,
-    "tier": "hemat",
+    "tier": ai.DEFAULT_TIER,
     "tokens_used": 0,
     "save_history": True,
     "privacy_mask_zones": [],
@@ -126,6 +126,11 @@ DEFAULTS = {
 # Semua kunci hotkey yang bisa diubah pengguna (dipakai untuk validasi jumlah & reset ke default).
 HOTKEY_KEYS = ("hotkey_ask", "hotkey_area", "hotkey_convert", "hotkey_rewrite",
                "hotkey_autoscan", "hotkey_chat", "hotkey_toggle", "hotkey_mode", "hotkey_quit")
+
+# Model bawaan versi lama (tiga tingkat Hemat/Standar/Tinggi). Versi ini hanya memakai
+# satu tingkat (Standar), jadi nilai lama di config otomatis diganti model Standar.
+LEGACY_MODELS = ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro",
+                 "gemini-3.5-flash-preview")
 
 MODES = {
     "direct": ("Direct", (
@@ -239,6 +244,15 @@ class Config:
             pass
         except Exception:  # noqa: BLE001
             log.exception("Gagal membaca config, memakai default")
+        self._migrate()
+
+    def _migrate(self):
+        """Samakan config lama dengan versi ini (hanya satu tingkat: Standar)."""
+        if self.data.get("tier") not in ai.TIERS:       # hemat/tinggi dari versi lama
+            self.data["tier"] = ai.DEFAULT_TIER
+        model = (self.data.get("model") or "").strip()
+        if not model or model in LEGACY_MODELS:         # kosong / model bawaan tingkat lama
+            self.data["model"] = ai.model_for(ai.DEFAULT_TIER)
 
     def save(self):
         try:
@@ -564,6 +578,11 @@ def friendly_error(e: Exception) -> str:
         return f"Server {name} sedang sibuk. Coba lagi sebentar lagi."
     if "does not support image" in low or "image" in low and "not supported" in low:
         return f"Model di {name} tidak bisa membaca gambar.\nPilih model lain (yang mendukung gambar) di Pengaturan."
+    if "INVALID_ARGUMENT" in s or "invalid argument" in low:
+        return ("Google menolak permintaan (400 INVALID_ARGUMENT).\n"
+                "Penyebab paling umum: nama model tidak dikenal atau setelan model tidak didukung.\n"
+                "Coba kosongkan kolom Model di Pengaturan lalu Simpan (otomatis memakai "
+                f"{ai.model_for(ai.DEFAULT_TIER)}), kemudian klik Tes koneksi.")
     if any(k in low for k in ("connect", "timeout", "resolve", "network", "getaddrinfo",
                               "connection refused", "remote end closed", "reset by peer")):
         return (f"Tidak bisa terhubung ke {name}.\n"
@@ -2172,7 +2191,7 @@ class OnboardingDialog:
             self.set_test(False, "Tempel API key dulu.")
             return
         self.set_test(None, "Menguji…")
-        start_connection_test({"api_key": key, "tier": self.app.cfg["tier"],
+        start_connection_test({"api_key": key, "tier": ai.DEFAULT_TIER,
                                "model": self.app.cfg["model"]})
 
     def set_test(self, ok, msg: str):
@@ -3269,17 +3288,17 @@ class SettingsWindow:
         self._check("Tampilkan API key", self.v_show,
                     lambda: self.e_key.config(show="" if self.v_show.get() else "•"))
 
-        tier = cfg["tier"] if cfg["tier"] in ai.TIERS else "hemat"
-        self.seg_tier = ui.Segmented(self.frm, [(k, v) for k, v in ai.TIERS.items()], tier,
-                                     command=self._on_tier, size=9, pady=5)
-        self._add("Tingkat biaya", self.seg_tier)
-
-        self.v_model = tk.StringVar(value=cfg["model"] or ai.model_for(tier))
+        # Hanya satu tingkat: Standar. Pilihan Hemat/Tinggi dihapus supaya tidak ada lagi
+        # kombinasi tingkat + model yang ditolak server (400 INVALID_ARGUMENT).
+        self.v_model = tk.StringVar(value=cfg["model"] or ai.model_for(ai.DEFAULT_TIER))
         self._add("Model", self._entry(self.frm, self.v_model))
-        self.tier_lbl = tk.Label(self.frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
-                                 wraplength=px(380), justify="left", anchor="w")
+        self.tier_lbl = tk.Label(
+            self.frm,
+            text=f"{ai.tier_label(ai.DEFAULT_TIER)} → {ai.model_for(ai.DEFAULT_TIER)} · "
+                 "satu model untuk semua fitur (seimbang: cepat, mutu, dan biaya). "
+                 "Nama model boleh diubah manual; kosongkan untuk kembali ke bawaan.",
+            bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(380), justify="left", anchor="w")
         self._add("", self.tier_lbl)
-        self._update_tier_lbl()
 
         tf = tk.Frame(self.frm, bg=BG)
         ui.Pill(tf, "Tes koneksi", self._test, kind="secondary", size=9, pady=5).pack(side="left")
@@ -3493,22 +3512,8 @@ class SettingsWindow:
     def _spec_from_ui(self) -> dict:
         """Setelan AI dari isi jendela (dipakai tes koneksi & simpan)."""
         return {"api_key": self.v_key.get().strip(),
-                "tier": self.seg_tier.value,
+                "tier": ai.DEFAULT_TIER,
                 "model": self.v_model.get().strip()}
-
-    def _on_tier(self, key):
-        if self.seg_tier.value != key:
-            self.seg_tier.set(key)
-        self.v_model.set(ai.model_for(key))     # model Gemini 3.5 mengikuti tingkat
-        self._update_tier_lbl()
-
-    def _update_tier_lbl(self):
-        key = self.seg_tier.value
-        self.tier_lbl.config(
-            text=f"{ai.tier_label(key)} → {ai.model_for(key)} · "
-                 "Hemat = termurah/tercepat, Standar = seimbang, Tinggi = paling mampu. "
-                 "Nama model boleh diubah manual.",
-            fg=MUTED)
 
     def _refresh_token_lbl(self):
         self.token_lbl.config(text=f"{ai.fmt_tokens(self.app.cfg['tokens_used'])} token")
@@ -3669,7 +3674,7 @@ class SettingsWindow:
             except Exception:  # noqa: BLE001
                 self.err.config(text=f"Hotkey tidak valid: {pretty_hotkey(v)}")
                 return
-        model = self.v_model.get().strip() or ai.model_for(self.seg_tier.value)
+        model = self.v_model.get().strip() or ai.model_for(ai.DEFAULT_TIER)
         self.v_model.set(model)
         spec = self._spec_from_ui()
         spec["model"] = model
