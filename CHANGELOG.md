@@ -50,7 +50,7 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
   model pilihan sendiri tidak diubah.
 ### Catatan
 - Unit test baru: `tests/test_ai_transport.py`, `tests/test_ai_thinking.py`,
-  `tests/test_chat_history.py` — total kini **100 test**.
+  `tests/test_chat_history.py` — total kini **101 test**.
 - Kuota free tier Google untuk `gemini-3.6-flash` hanya **20 permintaan/hari**. Untuk pemakaian
   harian, aktifkan billing di AI Studio atau pakai mode **Cepat** (model lite punya kuota sendiri).
 
