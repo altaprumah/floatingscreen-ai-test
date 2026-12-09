@@ -347,8 +347,29 @@ class Select(tk.Canvas):
                             fill=p.muted if self._enabled else p.disabled, outline="")
 
     # ---------- daftar pilihan ----------
+    @staticmethod
+    def _wheel_handler(canvas):
+        """Gulir roda mouse untuk isi popup.
+
+        Pengendali ini dilepas saat popup ditutup (`_close`). Dulu handler `bind_all` dibiarkan
+        hidup sehingga menembak canvas yang sudah dihancurkan — memunculkan ratusan
+        `Tk error: invalid command name ... canvas` di app.log.
+        """
+        def on_wheel(e):
+            if not canvas.winfo_exists():
+                return
+            try:
+                canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
+            except tk.TclError:
+                pass
+        return on_wheel
+
     def _close(self, _e=None):
         if self._popup is not None:
+            try:
+                self.unbind_all("<MouseWheel>")     # lepas pengendali roda milik popup ini
+            except tk.TclError:
+                pass
             try:
                 self._popup.destroy()
             except tk.TclError:
@@ -402,8 +423,7 @@ class Select(tk.Canvas):
         box.update_idletasks()
         canvas.configure(scrollregion=canvas.bbox("all"))
         if scroll:
-            canvas.bind_all("<MouseWheel>",
-                            lambda e: canvas.yview_scroll(-1 if e.delta > 0 else 1, "units"))
+            canvas.bind_all("<MouseWheel>", self._wheel_handler(canvas))
         top.bind("<Escape>", self._close)
         top.bind("<FocusOut>", self._close)
         top.focus_force()

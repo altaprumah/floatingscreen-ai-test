@@ -81,10 +81,10 @@ class TestCadanganTanpaThinking(unittest.TestCase):
         self.assertTrue(c.thinking_ok)
 
     def test_streaming_diulang_tanpa_thinking(self):
-        c = ai.Client(api_key="dummy")
+        c = ai.Client(api_key="dummy", hedge=False)      # kembar tidak perlu: fokus pada 400
         seen = []
 
-        def fake_stream_once(model, contents, on_delta=None, cancel_event=None):
+        def fake_stream_once(model, contents, on_delta=None, cancel_event=None, **kwargs):
             seen.append(c.thinking_ok)
             if c.thinking_ok:
                 raise ai.AIError(400, "INVALID_ARGUMENT", "setelan ditolak")
@@ -116,16 +116,36 @@ class TestMigrasiConfig(unittest.TestCase):
     def test_tier_dan_model_lama_jadi_standar(self):
         cfg = self._config({"tier": "hemat", "model": "gemini-3.5-flash-lite"})
         self.assertEqual(cfg["tier"], "standar")
-        self.assertEqual(cfg["model"], ai.model_for("standar"))
+        self.assertEqual(cfg["model"], "")                      # kosong = ikut mode AI
+        self.assertEqual(cfg["ai_mode"], ai.DEFAULT_MODE)
 
-    def test_model_kosong_diisi_bawaan(self):
+    def test_model_kosong_ikut_mode(self):
         cfg = self._config({"tier": "standar", "model": ""})
-        self.assertEqual(cfg["model"], ai.model_for("standar"))
+        self.assertEqual(cfg["model"], "")
+        self.assertEqual(ai.mode_model(cfg["ai_mode"]), ai.AI_MODES[ai.DEFAULT_MODE][0])
+
+    def test_mode_lama_diisi_bawaan(self):
+        cfg = self._config({"ai_mode": "entah", "model": ""})
+        self.assertEqual(cfg["ai_mode"], ai.DEFAULT_MODE)
 
     def test_model_pilihan_sendiri_dibiarkan(self):
         cfg = self._config({"tier": "tinggi", "model": "gemini-4-hydrogen"})
         self.assertEqual(cfg["tier"], "standar")
         self.assertEqual(cfg["model"], "gemini-4-hydrogen")
+
+
+class TestPesanKuotaHarian(unittest.TestCase):
+    """Kuota free tier dibatasi per hari: pesan harus menjelaskan itu, bukan "tunggu sebentar"."""
+
+    def test_pesan_menyebut_batas_harian_dan_waktu_tunggu(self):
+        err = ai.AIError(
+            429, "RESOURCE_EXHAUSTED",
+            "Quota exceeded for metric: generate_content_free_tier_requests, limit: 20, "
+            "description: Generate content requests per day limit exceeded on Free Tier. "
+            "Please retry in 13h41m25.07s.")
+        pesan = floating_ai.friendly_error(err)
+        self.assertIn("harian", pesan)
+        self.assertIn("13h41m", pesan)
 
 
 if __name__ == "__main__":

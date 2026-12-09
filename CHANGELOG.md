@@ -5,6 +5,55 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.17.0] - 2026-12-10
+### Diperbaiki — jawaban terasa sangat lama / seperti menggantung
+- **Penyebab utamanya bukan model, melainkan antrean di dalam program.** Dulu satu koneksi dan
+  satu kunci dipakai bersama semua fitur, dan kunci itu **dipegang selama jawaban dibaca**.
+  Akibatnya Chat bisa menunggu di belakang auto scan / Tanya / Tulis ulang: permintaan 3 detik
+  menjadi 40 detik. Kini ada pool koneksi dan kunci hanya dipakai saat mengambil/mengembalikan
+  koneksi, jadi fitur tidak lagi saling memblokir.
+- **Batas waktu berlapis:** buka koneksi 5 dtk, byte pertama 15 dtk, jeda antar potongan 30 dtk,
+  total 90 dtk. Server yang diam kini gagal cepat dengan pesan jelas — bukan diam sampai 1,5 menit.
+- **Koneksi basi dideteksi sebelum dipakai** (diam lebih dari 45 dtk atau sudah ditutup server),
+  sehingga tidak ada lagi permintaan yang hilang ke soket yang sudah mati.
+- **Permintaan cadangan (hedging).** Bila byte pertama belum tiba dalam 4 dtk, salinan permintaan
+  dikirim lewat koneksi kedua dan yang lebih dulu menjawab yang dipakai — ini menetralkan macet
+  intermiten yang sempat terukur 40–60 dtk. Bisa dimatikan di Pengaturan → **AI & Model**
+  (memakai kuota ekstra pada permintaan yang lambat).
+- **Status tidak lagi diam.** Tab Chat menampilkan fase + penghitung waktu berjalan
+  (`Menghubungi Gemini… · 2,4 dtk` → `Menunggu jawaban…` → `Menulis jawaban…`), jadi menunggu
+  tidak terasa seperti hang. Tombol **Stop** tetap tersedia.
+- **Riwayat chat tidak lagi mengirim ulang semua gambar.** Hanya 2 gambar terakhir yang ikut;
+  sisanya diganti keterangan `[gambar sebelumnya]`, dan panjang riwayat dibatasi.
+- **Pertanyaan lanjutan (tab Tanya) kini streaming** seperti chat, tidak lagi menunggu jawaban utuh.
+- **Error 400 tidak lagi memperlambat selamanya.** Bila server menolak `thinkingConfig`, setelan
+  itu dimatikan sementara lalu dicoba lagi otomatis setelah 10 menit (dulu mati sampai aplikasi
+  ditutup karena klien disimpan di cache).
+- **SSE kosong tidak lagi memicu permintaan kedua secara diam-diam**; alasannya dilaporkan.
+### Ditambahkan
+- **Mode AI: Cepat / Seimbang / Teliti** di Pengaturan → AI & Model. **Cepat** memakai
+  `gemini-3.6-flash-lite` + berpikir MINIMAL; **Seimbang** (bawaan) `gemini-3.6-flash` + MINIMAL;
+  **Teliti** `gemini-3.6-flash` + LOW untuk soal yang butuh analisis. Kolom Model tetap bisa diisi
+  sendiri (kosong = ikut mode).
+- **Catatan latency di `app.log`** untuk setiap permintaan: `connect`, `ttfb`, potongan pertama,
+  total, serta jumlah token prompt/jawaban/berpikir.
+- **`python floating_ai.py --bench [n]`**: 8 permintaan mini yang mencetak ttfb, median, terlama,
+  dan token berpikir — alat ukur untuk membandingkan versi tanpa menebak.
+- **Pesan kuota harian yang jelas.** Free tier Google dibatasi beberapa permintaan **per hari**;
+  kini pesan menyebut sisa waktu tunggu, bukan sekadar "tunggu sebentar".
+### Diubah
+- **Berpikir dibuat seringkas mungkin (MINIMAL)** untuk mode Cepat & Seimbang. Terukur di mesin
+  ini: `LOW` 3,2 dtk dengan ~100 token berpikir, `MINIMAL` 0,9 dtk tanpa token berpikir. Token
+  berpikir ikut ditagih, jadi ini juga menghemat kuota.
+- Token **berpikir** dihitung terpisah agar biaya terlihat jujur di footer.
+- Config lama dirapikan otomatis: model bawaan dikosongkan supaya pilihan mode yang berlaku;
+  model pilihan sendiri tidak diubah.
+### Catatan
+- Unit test baru: `tests/test_ai_transport.py`, `tests/test_ai_thinking.py`,
+  `tests/test_chat_history.py` — total kini **100 test**.
+- Kuota free tier Google untuk `gemini-3.6-flash` hanya **20 permintaan/hari**. Untuk pemakaian
+  harian, aktifkan billing di AI Studio atau pakai mode **Cepat** (model lite punya kuota sendiri).
+
 ## [3.16.0] - 2026-12-09
 ### Diperbaiki — API key ditolak (400 INVALID_ARGUMENT)
 - **"API key dikenali ✓, tetapi pemanggilan model ditolak" sudah tidak muncul lagi.** Penyebabnya

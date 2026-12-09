@@ -50,7 +50,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.16.0"
+__version__ = "3.17.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -79,6 +79,10 @@ sync_theme("matte")
 DEFAULTS = {
     "api_key": "",
     "model": "",
+    "ai_mode": ai.DEFAULT_MODE,
+    # Permintaan cadangan saat server lambat: memangkas macet 40-60 detik, tetapi memakai
+    # kuota ekstra pada permintaan yang lambat. Bisa dimatikan di Pengaturan.
+    "ai_hedge": True,
     "mode": "direct",
     "hotkey_ask": "<ctrl>+<alt>+a",
     "hotkey_toggle": "<ctrl>+<alt>+h",
@@ -131,6 +135,11 @@ HOTKEY_KEYS = ("hotkey_ask", "hotkey_area", "hotkey_convert", "hotkey_rewrite",
 # satu tingkat (Standar), jadi nilai lama di config otomatis diganti model Standar.
 LEGACY_MODELS = ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.5-pro",
                  "gemini-3.5-flash-preview")
+
+# Model bawaan yang dipakai mode AI (Cepat/Seimbang/Teliti). Bila config menyimpan salah satu
+# nama ini, nilainya dikosongkan supaya pilihan mode yang menentukan model + tingkat berpikir.
+DEFAULT_MODELS = tuple(sorted({ai.model_for(ai.DEFAULT_TIER)}
+                              | {ai.mode_model(m) for m in ai.AI_MODES}))
 
 MODES = {
     "direct": ("Direct", (
@@ -247,12 +256,16 @@ class Config:
         self._migrate()
 
     def _migrate(self):
-        """Samakan config lama dengan versi ini (hanya satu tingkat: Standar)."""
+        """Samakan config lama dengan versi ini (satu tingkat + mode AI Cepat/Seimbang/Teliti)."""
         if self.data.get("tier") not in ai.TIERS:       # hemat/tinggi dari versi lama
             self.data["tier"] = ai.DEFAULT_TIER
+        if self.data.get("ai_mode") not in ai.AI_MODES:
+            self.data["ai_mode"] = ai.DEFAULT_MODE
         model = (self.data.get("model") or "").strip()
-        if not model or model in LEGACY_MODELS:         # kosong / model bawaan tingkat lama
-            self.data["model"] = ai.model_for(ai.DEFAULT_TIER)
+        if model in LEGACY_MODELS or model in DEFAULT_MODELS:
+            self.data["model"] = ""                     # kosong = ikut mode (bukan model pilihan)
+        else:
+            self.data["model"] = model                  # pilihan sendiri tetap dihormati
 
     def save(self):
         try:
@@ -572,6 +585,13 @@ def friendly_error(e: Exception) -> str:
     if "limit: 0" in low:
         return ("Kuota gratis untuk model ini 0 pada API key-mu (kemungkinan model ini tidak "
                 "termasuk free tier).\nCoba ganti model atau tingkat di Pengaturan.")
+    if ("per day" in low or "perday" in low or "free_tier" in low) and (
+            "429" in s or "RESOURCE_EXHAUSTED" in s or "quota" in low):
+        sisa = re.search(r"retry in (\d+h\d+m)", low)
+        kapan = f" Coba lagi sekitar {sisa.group(1)} lagi." if sisa else ""
+        return (f"Kuota harian gratis {name} sudah habis (free tier dibatasi beberapa permintaan "
+                f"per hari).{kapan}\nKurangi pemakaian (mis. matikan auto scan) atau aktifkan "
+                "billing di aistudio.google.com/billing agar kuota bertambah.")
     if "429" in s or "RESOURCE_EXHAUSTED" in s or "rate limit" in low:
         return f"Kuota/permintaan {name} habis atau terlalu sering.\nTunggu sebentar lalu coba lagi."
     if "503" in s or "UNAVAILABLE" in s or "overloaded" in low:
@@ -1297,6 +1317,8 @@ class ChatPanel(tk.Frame):
         self.files = []
         self._streaming = False
         self._stream_start = None
+        self._t0 = time.monotonic()
+        self._phase = ""
 
         self.text = ScrolledText(self, wrap="word", bg=FIELD, fg=FG, relief="flat",
                                  borderwidth=0, highlightthickness=1, highlightbackground=BORDER,
@@ -1513,8 +1535,24 @@ class ChatPanel(tk.Frame):
         self.text.insert("end", "AI: ", "me")
         self._stream_start = self.text.index("end-1c")
         self._streaming = True
+        self._t0, self._phase = time.monotonic(), "Menghubungi Gemini…"
         self.text.configure(state="disabled")
         self.text.see("end")
+        self._tick()
+
+    def _tick(self):
+        """Penghitung waktu berjalan: menunggu lama tidak lagi terasa seperti hang."""
+        if not getattr(self, "_streaming", False):
+            return
+        try:
+            self.set_status(f"{self._phase} · {time.monotonic() - self._t0:.1f} dtk", AMBER)
+            self.after(200, self._tick)
+        except tk.TclError:
+            return
+
+    def set_phase(self, phase: str):
+        """Fase permintaan (menghubungi / menunggu / menulis) — dikirim worker lewat event."""
+        self._phase = phase
 
     def append_stream(self, piece: str):
         """Tambahkan potongan jawaban AI ke transkrip (dipanggil dari event loop)."""
@@ -2192,7 +2230,8 @@ class OnboardingDialog:
             return
         self.set_test(None, "Menguji…")
         start_connection_test({"api_key": key, "tier": ai.DEFAULT_TIER,
-                               "model": self.app.cfg["model"]})
+                               "model": self.app.cfg["model"],
+                               "mode": self.app.cfg["ai_mode"]})
 
     def set_test(self, ok, msg: str):
         if self.test_lbl is None or not self.test_lbl.winfo_exists():
@@ -2466,9 +2505,9 @@ class Overlay:
         return f"{eng}\nSesi ini: {ai.fmt_tokens(s)} token\nTotal tersimpan: {ai.fmt_tokens(t)} token"
 
     def engine_label(self) -> str:
-        """Nama pendek model aktif, mis. 'Gemini · 3.5-flash-lite'."""
+        """Nama pendek model aktif, mis. 'Gemini · 3.6-flash'."""
         spec = self.app.ai_spec()
-        model = spec["model"] or ai.model_for(spec["tier"])
+        model = spec["model"] or ai.mode_model(spec.get("mode"))
         short = model.split("/")[-1]
         if short.startswith("gemini-"):
             short = short[len("gemini-"):]
@@ -3288,17 +3327,22 @@ class SettingsWindow:
         self._check("Tampilkan API key", self.v_show,
                     lambda: self.e_key.config(show="" if self.v_show.get() else "•"))
 
-        # Hanya satu tingkat: Standar. Pilihan Hemat/Tinggi dihapus supaya tidak ada lagi
-        # kombinasi tingkat + model yang ditolak server (400 INVALID_ARGUMENT).
-        self.v_model = tk.StringVar(value=cfg["model"] or ai.model_for(ai.DEFAULT_TIER))
+        # Mode AI menentukan pasangan model + tingkat berpikir, jadi tidak ada lagi kombinasi
+        # yang ditolak server. Kolom Model boleh ditimpa manual (kosong = ikut mode).
+        self._ai_mode = cfg["ai_mode"]
+        self.v_aimode = tk.StringVar(value=ai.mode_label(cfg["ai_mode"]))
+        self._add("Mode AI", ui.Segmented(
+            self.frm, [(k, v[2]) for k, v in ai.AI_MODES.items()], cfg["ai_mode"],
+            command=self._pick_mode, size=10, pady=5))
+        self.v_model = tk.StringVar(value=cfg["model"] or "")
         self._add("Model", self._entry(self.frm, self.v_model))
         self.tier_lbl = tk.Label(
-            self.frm,
-            text=f"{ai.tier_label(ai.DEFAULT_TIER)} → {ai.model_for(ai.DEFAULT_TIER)} · "
-                 "satu model untuk semua fitur (seimbang: cepat, mutu, dan biaya). "
-                 "Nama model boleh diubah manual; kosongkan untuk kembali ke bawaan.",
+            self.frm, text=self._mode_hint(cfg["ai_mode"]),
             bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(380), justify="left", anchor="w")
         self._add("", self.tier_lbl)
+        self.v_hedge = tk.BooleanVar(value=bool(cfg["ai_hedge"]))
+        self._check("Kirim permintaan cadangan bila server lambat (memakai kuota ekstra)",
+                    self.v_hedge)
 
         tf = tk.Frame(self.frm, bg=BG)
         ui.Pill(tf, "Tes koneksi", self._test, kind="secondary", size=9, pady=5).pack(side="left")
@@ -3509,11 +3553,35 @@ class SettingsWindow:
         self.row += 1
 
     # ---------- aksi ----------
+    def _pick_mode(self, mode: str):
+        """Pilih mode AI; label keterangan langsung menyesuaikan."""
+        self._ai_mode = mode if mode in ai.AI_MODES else ai.DEFAULT_MODE
+        self.v_aimode.set(ai.mode_label(self._ai_mode))
+        self.tier_lbl.config(text=self._mode_hint(self._ai_mode))
+
+    def _mode_key(self) -> str:
+        """Kunci mode yang sedang dipilih di jendela."""
+        label = self.v_aimode.get()
+        for key, val in ai.AI_MODES.items():
+            if val[2] == label:
+                return key
+        return getattr(self, "_ai_mode", ai.DEFAULT_MODE)
+
+    @staticmethod
+    def _mode_hint(mode: str) -> str:
+        """Keterangan singkat: model + tingkat berpikir yang dipakai mode ini."""
+        model, level, label = ai.AI_MODES.get(mode, ai.AI_MODES[ai.DEFAULT_MODE])
+        ringkas = "paling cepat & hemat token" if level == ai.DEFAULT_THINKING \
+            else "analisis lebih dalam (lebih lambat)"
+        return (f"{label} → {model} · berpikir {level} ({ringkas}). "
+                "Kosongkan kolom Model untuk ikut mode; isi sendiri bila ingin model lain.")
+
     def _spec_from_ui(self) -> dict:
         """Setelan AI dari isi jendela (dipakai tes koneksi & simpan)."""
         return {"api_key": self.v_key.get().strip(),
                 "tier": ai.DEFAULT_TIER,
-                "model": self.v_model.get().strip()}
+                "model": self.v_model.get().strip(),
+                "mode": self._mode_key()}
 
     def _refresh_token_lbl(self):
         self.token_lbl.config(text=f"{ai.fmt_tokens(self.app.cfg['tokens_used'])} token")
@@ -3674,8 +3742,7 @@ class SettingsWindow:
             except Exception:  # noqa: BLE001
                 self.err.config(text=f"Hotkey tidak valid: {pretty_hotkey(v)}")
                 return
-        model = self.v_model.get().strip() or ai.model_for(ai.DEFAULT_TIER)
-        self.v_model.set(model)
+        model = self.v_model.get().strip()
         spec = self._spec_from_ui()
         spec["model"] = model
 
@@ -3684,6 +3751,8 @@ class SettingsWindow:
         cfg["api_key"] = spec["api_key"]
         cfg["tier"] = spec["tier"]
         cfg["model"] = model
+        cfg["ai_mode"] = spec["mode"]
+        cfg["ai_hedge"] = bool(self.v_hedge.get())
         cfg["mode"] = mode_key
         cfg["alpha"] = round(float(self.v_alpha.get()), 2)
         try:
@@ -3811,11 +3880,17 @@ class App:
         """Ringkasan setelan AI yang diteruskan ke worker (thread lain tidak menyentuh cfg langsung)."""
         c = self.cfg
         return {"api_key": c.api_key() if key is None else key,
-                "tier": c["tier"], "model": c["model"]}
+                "tier": c["tier"], "model": c["model"],
+                "mode": c["ai_mode"], "hedge": bool(c["ai_hedge"])}
 
-    def get_client(self, spec: dict):
-        """Klien Gemini yang dipakai ulang antar-permintaan (koneksi keep-alive = lebih cepat)."""
-        key = (spec["tier"], spec["model"], spec["api_key"][:12])
+    def get_client(self, spec: dict, feature: str = "ai"):
+        """Klien Gemini per fitur (koneksi keep-alive).
+
+        Dipisah per fitur supaya chat tidak mengantre di belakang auto scan / tanya / tulis
+        ulang — dulu satu klien dipakai bersama, sehingga satu permintaan lambat menahan semua.
+        """
+        key = (feature, spec.get("mode"), spec["tier"], spec["model"],
+               spec["api_key"][:12], bool(spec.get("hedge", True)))
         client = self._clients.get(key)
         if client is None:
             client = ai.Client(**spec)
@@ -4133,7 +4208,7 @@ class App:
     def _notes_worker(self, entry: dict, spec):
         t0 = time.time()
         try:
-            client = self.get_client(spec)
+            client = self.get_client(spec, "notes")
             prompt = (CATAT_PROMPT + "\n\nMATERI:\n\"\"\"\n"
                       f"{entry.get('answer', '')[:12000]}\n\"\"\"")
             resp = client.models.generate_content(model=client.model, contents=prompt)
@@ -4245,6 +4320,10 @@ class App:
             if self.overlay.view != "chat":
                 self.overlay.show_view("chat")
             self.overlay.chatp.append_stream(ev[1])
+        elif kind == "chat_phase":
+            self.overlay.chatp.set_phase(ev[1])
+        elif kind == "followup_delta":
+            self.overlay.append_stream(ev[1])
         elif kind == "chat_answer":
             self.chat_busy = False
             self._chat_cancel = None
@@ -4486,7 +4565,7 @@ class App:
     def _autoscan_worker(self, img, spec, prompt, n, ckey=None):
         t0 = time.time()
         try:
-            client = self.get_client(spec)
+            client = self.get_client(spec, "autoscan")
             resp = client.models.generate_content(model=client.model, contents=[img, prompt])
             text = clean_markdown(resp.text or "") or "(Tidak ada teks yang dikembalikan.)"
             if ckey:
@@ -4629,7 +4708,7 @@ class App:
     def _worker(self, img, spec, prompt, cancel_ev=None):
         t0 = time.time()
         try:
-            client = self.get_client(spec)
+            client = self.get_client(spec, "scan")
             chat = client.chats.create(model=client.model)
             resp = chat.send_message_stream([img, prompt], self._delta_poster(),
                                             cancel_event=cancel_ev)
@@ -4655,7 +4734,16 @@ class App:
         return on_delta
 
     def _chat_delta_poster(self, gap: float = 0.08):
-        return self._delta_poster(gap, "chat_delta")
+        """Potongan jawaban chat + fase "menulis" pada potongan pertama."""
+        state = {"first": True}
+        post_delta = self._delta_poster(gap, "chat_delta")
+
+        def on_delta(piece):
+            if state["first"]:
+                state["first"] = False
+                post(("chat_phase", "Menulis jawaban…"))
+            post_delta(piece)
+        return on_delta
 
     def send_followup(self, text: str):
         if self.busy:
@@ -4681,7 +4769,7 @@ class App:
     def _followup_worker(self, chat, prompt, mapping=None):
         t0 = time.time()
         try:
-            resp = chat.send_message(prompt)
+            resp = chat.send_message_stream(prompt, self._delta_poster(0.08, "followup_delta"))
             text = clean_markdown(resp.text or "") or "(Tidak ada teks yang dikembalikan.)"
             text = privacy.unredact_text(text, mapping)
             post(("followup_answer", text, True, time.time() - t0, resp.usage))
@@ -4768,9 +4856,11 @@ class App:
     def _chat_worker(self, text, files, spec, cancel_ev=None):
         t0 = time.time()
         imgs = []
+        post(("chat_phase", "Menyiapkan lampiran…"))
         try:
-            client = self.get_client(spec)
-            ckey = (spec["tier"], client.model, spec["api_key"][:12])
+            client = self.get_client(spec, "chat")
+            ckey = (spec.get("mode"), client.model, spec["api_key"][:12],
+                    bool(spec.get("hedge", True)))
             if self.chat_ai is None or self.chat_ai_key != ckey:
                 self.chat_ai, self.chat_ai_key = client.chats.create(model=client.model), ckey
 
@@ -4825,6 +4915,7 @@ class App:
             if blok:
                 contents.append(blok)
 
+            post(("chat_phase", "Menunggu jawaban…"))
             resp = self.chat_ai.send_message_stream(contents, self._chat_delta_poster(),
                                                     cancel_event=cancel_ev)
             cancelled = resp.finish_reason == "CANCELLED"
@@ -4866,10 +4957,12 @@ class App:
             if not spec["api_key"]:
                 raise ValueError("Mode AI butuh API key. Isi di Pengaturan (tombol roda gigi).")
             if "c" not in holder:
-                holder["c"] = self.get_client(spec)
+                holder["c"] = self.get_client(spec, "convert")
             return holder["c"]
 
-        ctx = cv.Ctx(get_client=get_client, model=spec["model"], use_ai=options["ai"],
+        ctx = cv.Ctx(get_client=get_client,
+                     model=spec["model"] or ai.mode_model(spec.get("mode")),
+                     use_ai=options["ai"],
                      autosave=options["autosave"], pages=options["pages"],
                      format_error=friendly_error)
         try:
@@ -4903,7 +4996,7 @@ class App:
     def _rewrite_worker(self, text, mode, style, lang, spec):
         t0 = time.time()
         try:
-            client = self.get_client(spec)                 # hidup selama fungsi ini berjalan
+            client = self.get_client(spec, "rewrite")      # hidup selama fungsi ini berjalan
             safe, mapping = self.redact(text)              # email/token tidak pernah terkirim
             if mapping:
                 post(("privacy_note", privacy.summary(mapping)))
@@ -4987,10 +5080,60 @@ class App:
         self.root.mainloop()
 
 
+def bench(count: int = 8) -> int:
+    """Ukur latency API langsung: python floating_ai.py --bench
+
+    Menjalankan beberapa permintaan mini lalu mencetak TTFB, potongan pertama, total, dan
+    jumlah token "berpikir" — supaya performa antar versi bisa dibandingkan tanpa menebak.
+    """
+    setup_logging()
+    cfg = Config()
+    key = cfg.api_key()
+    if not key:
+        print("API key belum diisi (Pengaturan → AI & Model).")
+        return 1
+    client = ai.Client(api_key=key, tier=cfg["tier"], model=cfg["model"], mode=cfg["ai_mode"])
+    if not client.model:
+        client.model = ai.mode_model(client.mode)
+    print(f"model={client.model} mode={client.mode or '-'} berpikir={client.think_level}")
+    times, thoughts = [], 0
+    for i in range(max(1, count)):
+        t0, seen = time.monotonic(), {}
+
+        def on_delta(_piece, _t0=t0, _seen=seen):
+            _seen.setdefault("first", time.monotonic() - _t0)
+
+        try:
+            resp = client.generate_stream(
+                client.model, [{"role": "user", "parts": [{"text": "Balas satu kata: OK"}]}],
+                on_delta)
+        except Exception as e:  # noqa: BLE001
+            print(f"#{i + 1} gagal: {friendly_error(e)}")
+            continue
+        total = time.monotonic() - t0
+        times.append(total)
+        thoughts += int(resp.usage.get("thoughts") or 0)
+        print(f"#{i + 1} ttfb={resp.timings.get('ttfb', 0):.2f}s "
+              f"potongan pertama={seen.get('first', 0):.2f}s total={total:.2f}s "
+              f"token={resp.usage.get('total', 0)} (berpikir {resp.usage.get('thoughts', 0)})")
+    if times:
+        times.sort()
+        print(f"\n{len(times)} permintaan · median {times[len(times) // 2]:.2f}s · "
+              f"tercepat {times[0]:.2f}s · terlama {times[-1]:.2f}s · "
+              f"token berpikir {thoughts}")
+    client.close()
+    return 0
+
+
 def main():
     if "--make-icon" in sys.argv:
         make_icon_file()
         return
+    if "--bench" in sys.argv:
+        argc = len(sys.argv)
+        num = next((int(sys.argv[i + 1]) for i in range(argc - 1)
+                    if sys.argv[i] == "--bench" and sys.argv[i + 1].isdigit()), 8)
+        sys.exit(bench(num))
     setup_logging()
     enable_dpi_awareness()
     lock = acquire_single_instance(wait=15 if "--after-update" in sys.argv else 0)
