@@ -174,8 +174,8 @@ def _text_files(folder: Path) -> list:
     out = []
     for p in folder.rglob("*"):
         try:
-            if not p.is_file() or p.suffix.lower() not in cv.LOCAL_EXT:
-                continue
+            if not p.is_file() or p.is_symlink() or p.suffix.lower() not in cv.LOCAL_EXT:
+                continue          # symlink dilewati: jangan membaca berkas di luar folder materi
             if p.stat().st_size > MAX_FILE_BYTES:
                 continue
         except OSError:

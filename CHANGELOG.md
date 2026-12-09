@@ -5,6 +5,43 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.18.0] - 2026-12-10
+### Ditambahkan — Rapat (Google Meet / Zoom) menjadi catatan
+- **Tab baru "Rapat".** Selama jendela Meet/Zoom/Teams terdeteksi, layar dipotret berkala dan AI
+  mengambil **hanya teks rapat** yang terlihat (caption/subtitle/slide). Baris yang sama tidak
+  disimpan dua kali, jadi transkrip tidak berulang.
+- **Rangkuman otomatis.** Saat rapat selesai (jendela rapat tidak terlihat selama 2 menit) atau
+  saat **Rangkum sekarang** ditekan, transkrip diringkas menjadi `## Ringkasan`,
+  `## Poin Penting`, `## Keputusan`, `## Tugas / Tindak Lanjut`, `## Pertanyaan Terbuka`.
+- Catatan disimpan sebagai **.md** + transkrip **.txt** di `Documents\FloatingAI\Rapat` (bisa
+  diganti), lengkap dengan tombol **Buka folder** dan **Salin**.
+- Bisa **mulai otomatis** (Pengaturan → Scan → Rapat) dengan jeda potret, kata kunci jendela, dan
+  folder yang bisa diatur. Tersedia juga di menu tray: **Rekam rapat (Meet/Zoom)**.
+- Gambar rapat tetap **di memori** (tidak ditulis ke disk) dan **zona privasi** ikut diterapkan.
+### Ditambahkan — Video menjadi teks
+- **Video → Markdown / Teks / Word** di tab Konversi (mp4, mkv, mov, webm, avi, … juga mp3/m4a).
+  Suara diambil dengan ffmpeg (mono 16 kHz), lalu AI membuat **transkrip + ringkasan**.
+- Video tanpa suara (mis. rekaman presentasi) diproses dari **12 contoh gambar** yang tersebar.
+- Tanpa ffmpeg/ffprobe, pesan menyebutkan cara memasangnya — tidak ada kegagalan diam-diam.
+### Diubah — PDF → Word
+- **Halaman hasil scan kini ikut**: halaman tanpa teks ditempel sebagai gambar, sehingga dokumen
+  tetap terbaca. Halaman berteks tetap dirapikan menjadi paragraf dan daftar butir.
+### Diubah — model bawaan
+- Model bawaan menjadi **`gemini-3.5-flash-lite`** (paling ringan & cepat, berpikir MINIMAL).
+  Kolom **Model** tetap boleh diisi manual bila ingin model lain.
+### Diperbaiki — keamanan (rincian di `SECURITY.md`)
+- **API key tidak lagi disimpan sebagai teks biasa**: disandikan **Windows DPAPI**. Kunci lama
+  dimigrasi otomatis saat config disimpan; bila dibuka di akun Windows lain, isi ulang di Pengaturan.
+- **Pembaruan otomatis** hanya menerima **HTTPS**, mencocokkan **ukuran** file rilis, dan
+  **memeriksa ulang SHA-256 tepat sebelum** file dipasang.
+- **Indeks referensi lokal** tidak lagi mengikuti *symlink*, sehingga tidak bisa membaca berkas di
+  luar folder materi.
+### Catatan
+- Fitur video/rapat membutuhkan **ffmpeg + ffprobe** (mis. `winget install Gyan.FFmpeg`) dan
+  API key. Setiap potret/transkripsi memakai kuota, jadi atur jeda potret sesuai kebutuhan.
+- Unit test baru: `test_av.py`, `test_meeting.py`, `test_converters_tools.py`,
+  `test_secret_and_update.py` — total kini **129 test**.
+
 ## [3.17.1] - 2026-12-10
 ### Diubah — satu model, tanpa pilihan mode
 - **Pilihan Mode AI (Cepat / Seimbang / Teliti) dihapus.** Semua fitur — Tanya, Chat, auto scan,

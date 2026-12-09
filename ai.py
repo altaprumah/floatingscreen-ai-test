@@ -58,7 +58,7 @@ THINKING_REPROBE = 600.0    # setelah ditolak (400), thinkingConfig dicoba lagi 
 # Satu model untuk semua fitur: Gemini Flash 3.6. Pilihan mode (Cepat/Seimbang/Teliti)
 # dihapus supaya tidak ada lagi kombinasi model + setelan yang membingungkan. Kolom Model di
 # Pengaturan tetap boleh diisi manual; kosong = pakai bawaan ini.
-MODEL_BAWAAN = "gemini-3.6-flash"
+MODEL_BAWAAN = "gemini-3.5-flash-lite"
 DEFAULT_TIER = "standar"
 TIERS = {"standar": "Standar"}
 MODELS = {"standar": MODEL_BAWAAN}

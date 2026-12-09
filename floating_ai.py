@@ -39,18 +39,21 @@ from pynput import keyboard, mouse
 
 import converters as cv
 import ai
-import rewrite as rw
+import av
 import changelog
 import context_detect
 import knowledge
+import meeting
 import privacy
+import rewrite as rw
+import secret
 import store
 import theme
 import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.17.1"
+__version__ = "3.18.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -78,6 +81,7 @@ sync_theme("matte")
 
 DEFAULTS = {
     "api_key": "",
+    "api_key_enc": "",
     "model": "",
     # Permintaan cadangan saat server lambat: memangkas macet 40-60 detik, tetapi memakai
     # kuota ekstra pada permintaan yang lambat. Bisa dimatikan di Pengaturan.
@@ -96,6 +100,11 @@ DEFAULTS = {
     "auto_scan_mode": "realtime",
     "auto_scan_delay": 0.5,
     "auto_scan_max": 10,
+    # Rapat (Google Meet / Zoom): potret layar berkala -> teks -> rangkuman.
+    "meeting_auto": False,
+    "meeting_interval": 10.0,
+    "meeting_keywords": meeting.keywords_text(meeting.DEFAULT_KEYWORDS),
+    "meeting_folder": "",
     "tier": ai.DEFAULT_TIER,
     "tokens_used": 0,
     "save_history": True,
@@ -251,10 +260,22 @@ class Config:
             pass
         except Exception:  # noqa: BLE001
             log.exception("Gagal membaca config, memakai default")
+        self._decrypt_key()
         self._migrate()
 
+    def _decrypt_key(self):
+        """Buka API key yang disandikan DPAPI (Windows). Gagal -> minta diisi ulang."""
+        enc = (self.data.get("api_key_enc") or "").strip()
+        if not enc or (self.data.get("api_key") or "").strip():
+            return
+        key = secret.unprotect(enc)
+        if key:
+            self.data["api_key"] = key
+        else:
+            log.info("API key tersimpan tidak bisa dibuka di akun Windows ini; isi ulang di Pengaturan.")
+
     def _migrate(self):
-        """Samakan config lama dengan versi ini (satu tingkat, satu model Gemini Flash 3.6)."""
+        """Samakan config lama dengan versi ini (satu tingkat, satu model Gemini Flash 3.5 Lite)."""
         if self.data.get("tier") not in ai.TIERS:       # hemat/tinggi dari versi lama
             self.data["tier"] = ai.DEFAULT_TIER
         model = (self.data.get("model") or "").strip()
@@ -264,10 +285,19 @@ class Config:
             self.data["model"] = model                  # pilihan sendiri tetap dihormati
 
     def save(self):
+        """Simpan config; API key ditulis dalam bentuk tersandi (DPAPI) bila tersedia."""
         try:
             APP_DIR.mkdir(parents=True, exist_ok=True)
+            data = dict(self.data)
+            key = (data.get("api_key") or "").strip()
+            enc = secret.protect(key) if key else None
+            if enc:
+                data["api_key"] = ""                    # jangan pernah tulis kunci sebagai teks biasa
+                data["api_key_enc"] = enc
+            elif not key:
+                data["api_key_enc"] = ""
             tmp = CONFIG_PATH.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self.data, indent=2), "utf-8")
+            tmp.write_text(json.dumps(data, indent=2), "utf-8")
             os.replace(tmp, CONFIG_PATH)
         except Exception:  # noqa: BLE001
             log.exception("Gagal menyimpan config")
@@ -1646,6 +1676,122 @@ class ChatPanel(tk.Frame):
 
 
 # ============================== TULIS ULANG ==============================
+class MeetingPanel(tk.Frame):
+    """Rekam rapat (Google Meet / Zoom): potret layar berkala -> teks -> catatan Markdown.
+
+    Potret hanya dikirim ketika jendela rapat sedang aktif; hasilnya diringkas saat rapat
+    selesai. Semua gambar diproses di memori (tidak pernah ditulis ke disk).
+    """
+
+    def __init__(self, master, app: "App"):
+        super().__init__(master, bg=BG)
+        self.app = app
+        self._summary = ""
+        self._files = []
+
+        head = tk.Frame(self, bg=BG)
+        head.pack(fill="x", padx=px(10), pady=(px(8), px(2)))
+        self.btn = ui.Pill(head, "Mulai rekam", self.app.toggle_meeting, kind="primary",
+                           size=11, pady=8)
+        self.btn.pack(side="left")
+        self.status = tk.Label(head, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w",
+                               justify="left", wraplength=px(300))
+        self.status.pack(side="left", padx=px(8), fill="x", expand=True)
+
+        self.hint = tk.Label(
+            self,
+            text=("Selama rapat berjalan, layar dipotret berkala dan AI mengambil teks rapat yang "
+                  "terlihat (caption/slide). Saat rapat selesai, semuanya dirangkum menjadi "
+                  "catatan Markdown. Gambar tidak disimpan ke disk."),
+            bg=BG, fg=MUTED, font=(FONT, 8), anchor="w", justify="left", wraplength=px(420))
+        self.hint.pack(fill="x", padx=px(10), pady=(px(2), px(4)))
+
+        self.text = ScrolledText(self, wrap="word", bg=FIELD, fg=FG, relief="flat",
+                                 borderwidth=0, highlightthickness=0, padx=px(10), pady=px(8),
+                                 font=(FONT, 9), height=8)
+        self.text.pack(fill="both", expand=True, padx=px(10))
+        self.text.configure(state="disabled")
+        setup_rich_tags(self.text, int(app.cfg["font_size"]))
+
+        brow = tk.Frame(self, bg=BG)
+        brow.pack(fill="x", padx=px(10), pady=(px(5), px(8)))
+        ui.Pill(brow, "Buka folder", self.open_folder, kind="ghost", size=9, pady=6).pack(side="left")
+        ui.Pill(brow, "Salin", self.copy_all, kind="ghost", size=9, pady=6).pack(
+            side="left", padx=(px(4), 0))
+        self.btn_now = ui.Pill(brow, "Rangkum sekarang", self.app.stop_meeting_now,
+                               kind="secondary", size=9, pady=6)
+        self.btn_now.pack(side="right")
+        self.set_status("Siap. Tekan Mulai rekam saat rapat dimulai.", MUTED)
+        self._welcome()
+
+    # ---------- tampilan ----------
+    def _welcome(self):
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("end", "Catatan rapat\n", "h2")
+        self.text.insert("end", "Belum ada rekaman.\n", "ai")
+        self.text.configure(state="disabled")
+
+    def set_status(self, msg: str, color=None):
+        self.status.config(text=msg, fg=color or MUTED)
+
+    def set_running(self, on: bool):
+        try:
+            self.btn.config(text="Hentikan" if on else "Mulai rekam",
+                            kind="secondary" if on else "primary")
+        except tk.TclError:
+            pass
+
+    def begin(self):
+        self._summary, self._files = "", []
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("end", "Merekam rapat…\n", "h2")
+        self.text.configure(state="disabled")
+        self.set_running(True)
+        self.set_status("Merekam · menunggu teks rapat…", AMBER)
+
+    def append(self, blank: str, added: int):
+        """Tampilkan progres: jumlah baris baru + cuplikan terakhir."""
+        if not added:
+            return
+        self.set_status(f"Merekam · {self.app.meeting_line_count()} baris terekam", AMBER)
+
+    def finish(self, ok: bool, text: str, files=None):
+        self.set_running(False)
+        self._files = list(files or [])
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        if ok:
+            self._summary = text
+            self.text.insert("end", "Catatan rapat\n", "h2")
+            render_rich(self.text, text, base_tag="ai", clear=False)
+            if self._files:
+                self.text.insert("end", "\n\nTersimpan: " + ", ".join(Path(f).name for f in self._files),
+                                 "sys")
+            self.set_status("Selesai · catatan tersimpan", GREEN)
+        else:
+            self._summary = ""
+            self.text.insert("end", text or "Gagal membuat rangkuman.", "sys")
+            self.set_status("Gagal membuat rangkuman", RED)
+        self.text.configure(state="disabled")
+        self.text.see("end")
+
+    # ---------- aksi ----------
+    def copy_all(self):
+        body = self._summary or self.text.get("1.0", "end").strip()
+        if not body:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(body)
+        self.set_status("Disalin ke clipboard.", GREEN)
+
+    def open_folder(self):
+        folder = Path(self.app.cfg["meeting_folder"] or meeting.default_folder())
+        folder.mkdir(parents=True, exist_ok=True)
+        cv.open_folder(folder)
+
+
 class RewritePanel(tk.Frame):
     """Parafrase / Humanize: tempel teks, pilih gaya, dapatkan versi tulis ulang."""
 
@@ -2250,7 +2396,7 @@ class Overlay:
     MIN_W, MIN_H = 380, 420
     DEF_W, DEF_H = 460, 560
     NAV = (("ai", "Tanya", "scan"), ("chat", "Chat", "chat"), ("convert", "Konversi", "convert"),
-           ("rewrite", "Tulis ulang", "rewrite"))
+           ("meeting", "Rapat", "chat"), ("rewrite", "Tulis", "rewrite"))
 
     def __init__(self, app: "App"):
         self.app = app
@@ -2341,6 +2487,7 @@ class Overlay:
         self.ai_view = tk.Frame(self.body, bg=BG)
         self.chatp = ChatPanel(self.body, self.app)
         self.conv = ConverterPanel(self.body, self.app, icon_photo("drop", MUTED, int(px(26) * 1.4)))
+        self.meeting = MeetingPanel(self.body, self.app)
         self.rw = RewritePanel(self.body, self.app)
         self._build_ai(self.ai_view)
 
@@ -2628,10 +2775,11 @@ class Overlay:
             self.app.stop_autoscan("Auto scan dihentikan (pindah tab).")
         self.view = name
         self.nav.set(name)
-        for v in (self.ai_view, self.chatp, self.conv, self.rw):
+        for v in (self.ai_view, self.chatp, self.conv, self.meeting, self.rw):
             v.pack_forget()
         target = {"ai": (self.ai_view, 520), "chat": (self.chatp, 640),
-                  "convert": (self.conv, 560), "rewrite": (self.rw, 620)}[name]
+                  "convert": (self.conv, 560), "meeting": (self.meeting, 600),
+                  "rewrite": (self.rw, 620)}[name]
         target[0].pack(fill="both", expand=True)
         if name != "ai":
             self._cancel_autohide()
@@ -3391,6 +3539,27 @@ class SettingsWindow:
             row=self.row, column=0, columnspan=2, sticky="w", pady=(px(2), px(8)))
         self.row += 1
 
+        self._section("RAPAT (GOOGLE MEET / ZOOM)")
+        self.v_meet_auto = tk.BooleanVar(value=bool(cfg["meeting_auto"]))
+        self._check("Mulai merekam otomatis saat jendela rapat terdeteksi", self.v_meet_auto)
+        self.v_meet_int = tk.DoubleVar(value=float(cfg["meeting_interval"] or 10.0))
+        self._add("Jeda potret layar (detik)", self._spin_float(self.v_meet_int, 3.0, 60.0))
+        self.v_meet_kw = tk.StringVar(value=cfg["meeting_keywords"])
+        self._add("Kata kunci jendela", self._entry(self.frm, self.v_meet_kw))
+        mf = tk.Frame(self.frm, bg=BG)
+        self.v_meet_dir = tk.StringVar(value=cfg["meeting_folder"])
+        tk.Entry(mf, textvariable=self.v_meet_dir, width=26, bg=FIELD, fg=FG, insertbackground=FG,
+                 relief="flat", highlightthickness=1, highlightbackground=BAR,
+                 font=(FONT, 9)).pack(side="left")
+        ui.Pill(mf, "Pilih…", self._pick_meeting_dir, kind="ghost", size=8, pady=3,
+                padx=8).pack(side="left", padx=(px(6), 0))
+        self._add("Folder catatan", mf)
+        tk.Label(self.frm, text="Catatan rapat disimpan sebagai .md + transkrip .txt. Kosongkan "
+                                "folder untuk memakai Documents\\FloatingAI\\Rapat.",
+                 bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(520), justify="left").grid(
+            row=self.row, column=0, columnspan=2, sticky="w", pady=(px(2), px(8)))
+        self.row += 1
+
         self._section("DETEKSI KONTEKS OTOMATIS")
         self.v_ctx = tk.BooleanVar(value=bool(cfg["smart_context"]))
         self._check("Sesuaikan jawaban dengan aplikasi aktif (Smart Context)", self.v_ctx)
@@ -3546,6 +3715,14 @@ class SettingsWindow:
         self.row += 1
 
     # ---------- aksi ----------
+    def _pick_meeting_dir(self):
+        """Pilih folder penyimpanan catatan rapat."""
+        folder = filedialog.askdirectory(
+            title="Folder catatan rapat",
+            initialdir=self.v_meet_dir.get() or str(meeting.default_folder()))
+        if folder:
+            self.v_meet_dir.set(folder)
+
     def _spec_from_ui(self) -> dict:
         """Setelan AI dari isi jendela (dipakai tes koneksi & simpan)."""
         return {"api_key": self.v_key.get().strip(),
@@ -3729,10 +3906,15 @@ class SettingsWindow:
             cfg["auto_scan_delay"] = max(0.2, min(10.0, round(float(self.v_scan_delay.get()), 1)))
             cfg["auto_scan_max"] = max(0, min(50, int(self.v_scan_max.get())))
             cfg["auto_scan_mode"] = self.seg_scan.value
+            cfg["meeting_auto"] = bool(self.v_meet_auto.get())
+            cfg["meeting_interval"] = max(3.0, min(60.0, round(float(self.v_meet_int.get()), 1)))
         except (tk.TclError, ValueError):
             self.err.config(text="Ukuran font, auto-sembunyi, jeda, dan batas auto scan harus berupa angka.")
             return
         cfg["auto_copy"] = bool(self.v_copy.get())
+        cfg["meeting_keywords"] = (self.v_meet_kw.get().strip()
+                                   or meeting.keywords_text(meeting.DEFAULT_KEYWORDS))
+        cfg["meeting_folder"] = self.v_meet_dir.get().strip()
         cfg["check_updates"] = bool(self.v_upd.get())
         cfg["auto_update"] = bool(self.v_autoupd.get())
         cfg["save_history"] = bool(self.v_hist.get())
@@ -3792,12 +3974,19 @@ class App:
         self.chat_busy = False
         self._ask_cancel = None
         self._chat_cancel = None
+        # Rapat (Meet/Zoom): potret layar berkala -> teks -> rangkuman.
+        self.meeting = None
+        self.meeting_running = False
+        self.meeting_busy = False
+        self._meeting_after = None
+        self._meeting_idle = 0.0
 
         self.update_dialog = None
         self.onboarding = None
         self.changelog_win = None
         self.history_win = None
         self.update_busy = False
+        self._update_sha = None
         self.conv_busy = False
         self.rw_busy = False
         self.quitting = False
@@ -3812,6 +4001,7 @@ class App:
         self.root.after(80, self.poll)
         self.root.after(6000, self.trim_memory)
         self.root.after(1800, self.maybe_show_whatsnew)
+        self.root.after(5000, self._meeting_watch)
         if not self.cfg["onboarded"] and not self.cfg.api_key():
             self.root.after(700, self.show_onboarding)          # pengguna baru: panduan lengkap
         elif not self.cfg.api_key():
@@ -4025,6 +4215,8 @@ class App:
             pystray.MenuItem("Auto scan (pindai saat menggulir)", put("autoscan_toggle"),
                              checked=lambda item: bool(self.autoscan)),
             pystray.MenuItem("Chat (kirim file)…", put("open_chat")),
+            pystray.MenuItem("Rekam rapat (Meet/Zoom)", put("meeting_toggle"),
+                             checked=lambda item: bool(self.meeting_running)),
             pystray.MenuItem("Riwayat jawaban…", put("history")),
             pystray.MenuItem("Converter file…", put("open_convert")),
             pystray.MenuItem("Tulis ulang (parafrase / humanize)…", put("open_rewrite")),
@@ -4117,8 +4309,10 @@ class App:
         dest = exe.with_name(exe.stem + ".new")
         try:
             sha = updater.resolve_sha256(info)
+            self._update_sha = sha
             updater.download(info.exe_url, dest, sha,
-                             progress=lambda d, t: post(("update_progress", d, t)))
+                             progress=lambda d, t: post(("update_progress", d, t)),
+                             expected_size=info.exe_size)
             post(("update_ready", str(dest)))
         except updater.UpdateError as e:
             post(("update_failed", str(e)))
@@ -4132,7 +4326,8 @@ class App:
             self.update_dialog.installing()
             self.root.update_idletasks()
         try:
-            updater.apply_update(Path(new_path), exe)
+            updater.apply_update(Path(new_path), exe,
+                                 expected_sha256=getattr(self, "_update_sha", None))
         except Exception as e:  # noqa: BLE001
             log.exception("Gagal memasang pembaruan")
             self.update_busy = False
@@ -4290,6 +4485,20 @@ class App:
             self.overlay.chatp.append_stream(ev[1])
         elif kind == "chat_phase":
             self.overlay.chatp.set_phase(ev[1])
+        elif kind == "meeting_toggle":
+            self.toggle_meeting()
+        elif kind == "meeting_line":
+            baru = self.meeting.add(ev[1]) if self.meeting else 0
+            self.add_tokens(ev[2] if len(ev) > 2 else None)
+            if self.overlay.view != "meeting":
+                self.overlay.show()
+                self.overlay.show_view("meeting")
+            self.overlay.meeting.append(ev[1], baru)
+        elif kind == "meeting_error":
+            self.overlay.meeting.set_status(ev[1], RED)
+        elif kind == "meeting_done":
+            self.overlay.meeting.finish(bool(ev[1]), ev[2],
+                                        ev[3] if len(ev) > 3 else None)
         elif kind == "followup_delta":
             self.overlay.append_stream(ev[1])
         elif kind == "chat_answer":
@@ -4744,6 +4953,158 @@ class App:
         except Exception as e:  # noqa: BLE001
             log.exception("Pertanyaan lanjutan gagal")
             post(("followup_answer", friendly_error(e), False, time.time() - t0))
+
+    # ---------- rapat (Google Meet / Zoom) ----------
+    def meeting_line_count(self) -> int:
+        return len(self.meeting.lines) if self.meeting else 0
+
+    def toggle_meeting(self):
+        """Mulai / hentikan perekaman rapat."""
+        if self.meeting_running:
+            self.stop_meeting("Dihentikan pengguna.")
+        else:
+            self.start_meeting()
+
+    def start_meeting(self):
+        if self.meeting_running:
+            return
+        if not self.cfg.api_key():
+            self.overlay.show()
+            self.overlay.show_view("meeting")
+            self.overlay.meeting.set_status("API key belum diisi. Buka Pengaturan.", RED)
+            return
+        self.meeting = meeting.Session(time.time())
+        self.meeting_running = True
+        self.meeting_busy = False
+        self._meeting_idle = 0.0
+        self.overlay.show()
+        self.overlay.show_view("meeting")
+        self.overlay.meeting.begin()
+        self._meeting_tick()
+        try:
+            self.tray.update_menu()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def stop_meeting_now(self):
+        """Tombol 'Rangkum sekarang': hentikan rekaman lalu buat catatan."""
+        self.stop_meeting("Rangkum sekarang.")
+
+    def stop_meeting(self, reason: str = "Dihentikan."):
+        if not self.meeting_running:
+            return
+        self.meeting_running = False
+        if self._meeting_after is not None:
+            try:
+                self.root.after_cancel(self._meeting_after)
+            except Exception:  # noqa: BLE001
+                pass
+            self._meeting_after = None
+        sesi = self.meeting
+        self.overlay.meeting.set_running(False)
+        self.overlay.meeting.set_status(reason + " Membuat rangkuman…", AMBER)
+        threading.Thread(target=self._meeting_summary, args=(sesi,), daemon=True).start()
+        try:
+            self.tray.update_menu()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _meeting_status(self) -> str:
+        s = self.meeting
+        if s is None:
+            return "Siap."
+        detik = int(s.duration)
+        return (f"Merekam · {detik // 60:02d}:{detik % 60:02d} · "
+                f"{len(s.lines)} baris · {s.captures} potret")
+
+    def _meeting_tick(self):
+        """Dipanggil berkala dari event loop utama (aman untuk tkinter)."""
+        if not self.meeting_running:
+            return
+        interval = max(3.0, float(self.cfg["meeting_interval"] or 10))
+        kws = meeting.keywords_from(self.cfg["meeting_keywords"])
+        win = context_detect.get_active_window()
+        aktif = meeting.is_meeting(win, kws) and not context_detect.is_self_window(win)
+        if aktif:
+            self._meeting_idle = 0.0
+            if not self.meeting_busy and self.meeting.captures < meeting.MAX_CAPTURES:
+                self._meeting_capture()
+        else:
+            self._meeting_idle += interval
+            if self.meeting and self.meeting.empty:
+                self._meeting_idle = 0.0          # belum ada teks: jangan berhenti sendiri
+            elif self._meeting_idle >= 120:       # 2 menit tanpa jendela rapat -> selesai
+                self.stop_meeting("Rapat selesai (jendela rapat tidak terlihat lagi).")
+                return
+        self.overlay.meeting.set_status(self._meeting_status(), AMBER)
+        self._meeting_after = self.root.after(int(interval * 1000), self._meeting_tick)
+
+    def _meeting_capture(self):
+        """Potret layar (di memori, dengan zona privasi) lalu kirim ke AI di thread lain."""
+        if self.meeting_busy or not self.meeting_running:
+            return
+        self.meeting_busy = True
+        try:
+            if not getattr(self.overlay, "no_capture", False):
+                self.overlay.hide(persist=False)
+                self.root.update()
+                time.sleep(0.05)
+            raw = grab_screen()
+            img = prepare_image(self._apply_privacy_mask(raw))
+            raw.close()
+            self.overlay.show()
+        except Exception as e:  # noqa: BLE001
+            self.meeting_busy = False
+            log.exception("Rapat: potret layar gagal")
+            self.overlay.meeting.set_status(f"Gagal memotret layar: {e}", RED)
+            return
+        threading.Thread(target=self._meeting_worker, args=(img,), daemon=True).start()
+
+    def _meeting_worker(self, img):
+        try:
+            spec = self.ai_spec()
+            client = self.get_client(spec, "meeting")
+            resp = client.models.generate_content(model=client.model,
+                                                  contents=[img, meeting.CAPTION_PROMPT])
+            post(("meeting_line", resp.text or "", resp.usage))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Rapat: panggilan AI gagal")
+            post(("meeting_error", friendly_error(e)))
+        finally:
+            img.close()
+            self.meeting_busy = False
+
+    def _meeting_summary(self, sesi):
+        """Ringkas transkrip, lalu simpan catatan (.md) + transkrip (.txt)."""
+        try:
+            if sesi is None or sesi.empty:
+                post(("meeting_done", False,
+                      "Tidak ada teks rapat yang terekam. Pastikan caption/slide terlihat saat "
+                      "merekam, lalu coba lagi."))
+                return
+            spec = self.ai_spec()
+            client = self.get_client(spec, "meeting")
+            ringkas = meeting.summarize(client, client.model, sesi.transcript())
+            folder = self.cfg["meeting_folder"] or meeting.default_folder()
+            files = meeting.save(folder, ringkas, sesi.transcript())
+            post(("meeting_done", True, ringkas, [str(p) for p in files]))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Rapat: gagal merangkum")
+            post(("meeting_done", False, friendly_error(e)))
+
+    def _meeting_watch(self):
+        """Mulai otomatis bila opsi aktif dan jendela rapat terdeteksi."""
+        try:
+            if (self.cfg["meeting_auto"] and not self.meeting_running
+                    and self.cfg.api_key() and not self.quitting):
+                win = context_detect.get_active_window()
+                kws = meeting.keywords_from(self.cfg["meeting_keywords"])
+                if meeting.is_meeting(win, kws) and not context_detect.is_self_window(win):
+                    self.start_meeting()
+        except Exception:  # noqa: BLE001
+            log.exception("Pemantau rapat gagal")
+        if not self.quitting:
+            self.root.after(5000, self._meeting_watch)
 
     def trim_memory(self):
         if not self.overlay.is_visible():

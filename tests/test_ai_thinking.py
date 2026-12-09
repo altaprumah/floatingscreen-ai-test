@@ -7,11 +7,11 @@ import ai
 
 
 class TestModelTunggal(unittest.TestCase):
-    def test_bawaan_memakai_gemini_flash_36(self):
-        self.assertEqual(ai.MODELS[ai.DEFAULT_TIER], "gemini-3.6-flash")
-        self.assertEqual(ai.model_for(ai.DEFAULT_TIER), "gemini-3.6-flash")
+    def test_bawaan_memakai_gemini_flash_lite(self):
+        self.assertEqual(ai.MODELS[ai.DEFAULT_TIER], "gemini-3.5-flash-lite")
+        self.assertEqual(ai.model_for(ai.DEFAULT_TIER), "gemini-3.5-flash-lite")
         c = ai.Client(api_key="dummy")
-        self.assertEqual(c.model, "gemini-3.6-flash")
+        self.assertEqual(c.model, "gemini-3.5-flash-lite")
         self.assertEqual(c.think_level, "MINIMAL")
 
     def test_pilihan_mode_sudah_dihapus(self):

@@ -117,7 +117,7 @@ class TestMigrasiConfig(unittest.TestCase):
         cfg = self._config({"tier": "hemat", "model": "gemini-3.5-flash-lite"})
         self.assertEqual(cfg["tier"], "standar")
         self.assertEqual(cfg["model"], "")                      # kosong = pakai model bawaan
-        self.assertEqual(ai.model_for(cfg["tier"]), "gemini-3.6-flash")
+        self.assertEqual(ai.model_for(cfg["tier"]), ai.MODELS[ai.DEFAULT_TIER])
 
     def test_model_kosong_pakai_bawaan(self):
         cfg = self._config({"tier": "standar", "model": ""})

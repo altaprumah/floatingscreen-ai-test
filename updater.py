@@ -83,8 +83,10 @@ def resolve_sha256(info: ReleaseInfo, timeout: float = 15) -> str:
 
 
 def download(url: str, dest: Path, expected_sha256: str, progress=None, cancel=None,
-             timeout: float = 30) -> Path:
+             timeout: float = 30, expected_size: int = 0) -> Path:
     """Unduh ke dest dengan verifikasi SHA-256. File sementara selalu dibersihkan jika gagal."""
+    if not str(url or "").lower().startswith("https://"):
+        raise UpdateError("Alamat unduhan bukan HTTPS, jadi update dibatalkan demi keamanan.")
     dest = Path(dest)
     part = dest.with_name(dest.name + ".part")
     h, done = hashlib.sha256(), 0
@@ -102,6 +104,8 @@ def download(url: str, dest: Path, expected_sha256: str, progress=None, cancel=N
                 done += len(chunk)
                 if progress:
                     progress(done, total)
+        if expected_size and done != expected_size:
+            raise UpdateError("Ukuran file unduhan tidak sesuai rilis, jadi tidak dipasang.")
         if h.hexdigest().lower() != expected_sha256.lower():
             raise UpdateError("Checksum file unduhan tidak cocok, jadi tidak dipasang. Coba lagi nanti.")
         os.replace(part, dest)
@@ -129,10 +133,24 @@ def dir_writable(folder: Path) -> bool:
         return False
 
 
-def apply_update(new_exe: Path, current: Path) -> Path:
+def _sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(256 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def apply_update(new_exe: Path, current: Path, expected_sha256: str = None) -> Path:
     """Ganti current dengan new_exe. Program yang sedang berjalan boleh di-rename di Windows,
-    jadi file lama dipindah ke *.old (dihapus saat start berikutnya). Jika gagal, dikembalikan."""
+    jadi file lama dipindah ke *.old (dihapus saat start berikutnya). Jika gagal, dikembalikan.
+
+    Bila `expected_sha256` diberikan, isi file diperiksa ulang tepat sebelum dipasang
+    (menutup celah file ditukar setelah verifikasi unduhan).
+    """
     new_exe, current = Path(new_exe), Path(current)
+    if expected_sha256 and _sha256_of(new_exe) != expected_sha256.lower():
+        raise UpdateError("File pembaruan berubah sebelum dipasang (checksum tidak cocok).")
     old = current.with_name(f"{current.name}.{time.time_ns()}.old")
     os.replace(current, old)
     try:

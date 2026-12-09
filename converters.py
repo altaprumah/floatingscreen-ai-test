@@ -10,6 +10,7 @@ Via Gemini (butuh key):    gambar (OCR) dan PDF scan -> Markdown
 Modul ini sengaja tidak bergantung pada tkinter, jadi mudah dites sendiri.
 """
 
+import av
 import csv
 import html
 import io
@@ -33,8 +34,9 @@ AI_MAX_BYTES = 18 * 1024 * 1024      # batas aman request inline ke Gemini
 LOCAL_EXT = {".pdf", ".docx", ".pptx", ".xlsx", ".csv", ".tsv", ".json", ".txt", ".md"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"}
 AI_EXT = {".pdf"} | IMAGE_EXT
+MEDIA_EXT = set(av.VIDEO_EXT) | set(av.AUDIO_EXT)
 SUPPORTED = LOCAL_EXT | IMAGE_EXT
-DIALOG_PATTERN = " ".join(f"*{e}" for e in sorted(SUPPORTED))
+DIALOG_PATTERN = " ".join(f"*{e}" for e in sorted(SUPPORTED | MEDIA_EXT))
 
 CONVERT_PROMPT = (
     "Konversi isi file ini menjadi Markdown yang rapi dan setia pada aslinya: "
@@ -863,27 +865,66 @@ def _reflow(page_text: str) -> list:
 
 
 def tool_pdf_docx(paths, ctx: Ctx):
+    """PDF -> Word: teks dirapikan per halaman; halaman hasil scan ditempel sebagai gambar."""
     import docx
+    from docx.shared import Cm
     src = paths[0]
     reader = _open_pdf(src)
     d = docx.Document()
-    any_text = False
     n = len(reader.pages)
-    for i, page in enumerate(reader.pages):
-        for para in _reflow(_tidy_pdf_text(page.extract_text() or "")):
-            any_text = True
-            if para.startswith("- "):
-                d.add_paragraph(para[2:], style="List Bullet")
-            else:
-                d.add_paragraph(para)
-        if i < n - 1:
-            d.add_page_break()
-    if not any_text:
-        raise ValueError("Tidak ada teks yang bisa dibaca (kemungkinan PDF hasil scan). "
-                         "Gunakan \"Ke Markdown\" dengan opsi AI.")
+    berteks = bergambar = dilewati = 0
+    render = None
+    without_pdfium = False
+    try:
+        for i, page in enumerate(reader.pages):
+            paras = _reflow(_tidy_pdf_text(page.extract_text() or ""))
+            if paras:
+                berteks += 1
+                for para in paras:
+                    if para.startswith("- "):
+                        d.add_paragraph(para[2:], style="List Bullet")
+                    else:
+                        d.add_paragraph(para)
+            elif not without_pdfium:
+                # Halaman tanpa teks (hasil scan): tempel gambar halamannya agar tetap terbaca.
+                if render is None:
+                    try:
+                        import pypdfium2 as pdfium
+                    except ImportError:
+                        without_pdfium = True       # tetap lanjut: halaman scan dilewati
+                        dilewati += 1
+                        continue
+                    render = pdfium.PdfDocument(str(src))
+                try:
+                    pil = render[i].render(scale=2).to_pil()
+                except Exception:  # noqa: BLE001
+                    pil = None
+                if pil is not None:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        jpg = Path(tmp) / "halaman.jpg"
+                        pil.convert("RGB").save(jpg, "JPEG", quality=88)
+                        d.add_picture(str(jpg), width=Cm(16))
+                    pil.close()
+                    bergambar += 1
+            if i < n - 1:
+                d.add_page_break()
+    finally:
+        if render is not None and hasattr(render, "close"):
+            render.close()
+    if not berteks and not bergambar:
+        if dilewati:
+            raise ValueError("PDF ini hasil scan dan komponen pengolah gambar (pypdfium2) belum "
+                             "terpasang. Pasang dengan `pip install pypdfium2`, atau pakai "
+                             "\"Ke Markdown\" dengan opsi AI.")
+        raise ValueError("Tidak ada teks maupun gambar yang bisa diambil dari PDF ini.")
     out = unique_path(src.parent, src.stem, ".docx")
     d.save(str(out))
-    return [Result(src, files=[out], note=f"{n} halaman · teks saja (gambar & tata letak tidak ikut)")]
+    note = f"{n} halaman · {berteks} berteks"
+    if bergambar:
+        note += f", {bergambar} halaman scan sebagai gambar"
+    if dilewati:
+        note += f", {dilewati} halaman scan dilewati (pypdfium2 tidak terpasang)"
+    return [Result(src, files=[out], note=note)]
 
 
 def tool_split(paths, ctx: Ctx):
@@ -974,6 +1015,117 @@ def _fs(*exts):
     return frozenset(exts)
 
 
+# ---------- video / audio -> transkrip + rangkuman ----------
+VIDEO_PROMPT = (
+    "Ini rekaman suara dari sebuah video atau rapat. Tulis TRANSKRIP rapi dalam bahasa aslinya "
+    "(per paragraf; nama penutur tidak perlu ditebak), lalu bagian terpisah:\n"
+    "## Ringkasan\n5 poin utama.\n## Poin Penting\nistilah, angka, keputusan, atau tugas yang "
+    "disebut.\nBila ada bagian yang tidak terdengar jelas, tulis [tidak jelas]. Jangan mengarang "
+    "isi. Markdown polos tanpa blok kode.")
+
+FRAME_PROMPT = (
+    "Ini beberapa tangkapan layar berurutan dari sebuah video tanpa suara. Jelaskan isinya "
+    "berurutan: materi/slide yang tampil, teks penting yang terbaca, dan alur pembahasannya. "
+    "Akhiri dengan bagian '## Ringkasan' berisi 5 poin. Markdown polos, jangan mengarang.")
+
+
+def _ai_md(client, model: str, parts, ctx: Ctx) -> str:
+    """Minta Markdown ke AI; error apa pun diubah menjadi pesan ramah."""
+    try:
+        resp = client.models.generate_content(model=model, contents=parts)
+    except Exception as e:  # noqa: BLE001
+        raise ValueError(ctx.format_error(e)) from e
+    text = strip_fence((resp.text or "").strip())
+    if not text:
+        raise ValueError("Gemini tidak mengembalikan teks.")
+    return text
+
+
+def media_to_markdown(paths, ctx: Ctx):
+    """Video/audio -> (Path asal, Markdown transkrip + rangkuman, info durasi)."""
+    src = paths[0]
+    if ctx.get_client is None:
+        raise ValueError("Konversi video butuh AI. Isi API key di Pengaturan lebih dulu.")
+    if not av.available():
+        raise ValueError("ffmpeg/ffprobe tidak ditemukan. Pasang dulu (mis. "
+                         "`winget install Gyan.FFmpeg`), lalu jalankan ulang konversi.")
+    client = ctx.get_client()
+    ext = src.suffix.lower()
+    info = av.probe(src) if ext in av.VIDEO_EXT else {"audio": True, "duration": 0.0}
+
+    def work(tmp: Path):
+        if info.get("audio"):
+            audio = av.extract_audio(src, tmp / "audio.mp3", limit=av.MAX_SECONDS)
+            if audio.stat().st_size > AI_MAX_BYTES:          # perkecil dulu bila terlalu besar
+                av.extract_audio(src, audio, limit=av.MAX_SECONDS, bitrate="24k")
+            if audio.stat().st_size > AI_MAX_BYTES:
+                raise ValueError("Rekaman terlalu panjang untuk satu permintaan (maks ~90 menit "
+                                 "pada 24 kbps). Potong videonya lalu ulangi.")
+            from ai import Part
+            return _ai_md(client, ctx.model,
+                          [Part.from_bytes(audio.read_bytes(), "audio/mpeg"), VIDEO_PROMPT], ctx)
+        frames = av.extract_frames(src, tmp, count=av.SAMPLE_FRAMES)
+        if not frames:
+            raise ValueError("Video ini tidak punya suara maupun gambar yang bisa dibaca.")
+        from PIL import Image
+        imgs = []
+        try:
+            for f in frames:
+                im = Image.open(f)
+                im.load()
+                im.thumbnail((1280, 1280))
+                imgs.append(im.convert("RGB"))
+                im.close()
+            return _ai_md(client, ctx.model, imgs + [FRAME_PROMPT], ctx)
+        finally:
+            for im in imgs:
+                im.close()
+
+    return src, av.with_tempdir(work), info
+
+
+def _md_plain(md: str) -> str:
+    """Markdown -> teks polos sederhana (untuk keluaran .txt)."""
+    text = re.sub(r"^#{1,6}\s*", "", md, flags=re.M)
+    text = re.sub(r"\*\*(.+?)\*\*", r"\1", text, flags=re.S)
+    text = re.sub(r"`([^`]*)`", r"\1", text)
+    text = re.sub(r"^\s*[-*]\s+", "• ", text, flags=re.M)
+    return text.strip()
+
+
+def tool_video(fmt: str):
+    """Video/audio -> Markdown, teks, atau Word (transkrip + rangkuman)."""
+    def run(paths, ctx: Ctx):
+        src, md, info = media_to_markdown(paths, ctx)
+        stem = f"{src.stem} - transkrip"
+        if fmt == "docx":
+            import docx
+            d = docx.Document()
+            for line in md.splitlines():
+                s = line.strip()
+                if not s:
+                    continue
+                if s.startswith("#"):
+                    level = min(3, max(1, len(s) - len(s.lstrip("#"))))
+                    d.add_heading(s.lstrip("# ").strip(), level=level)
+                elif s.startswith(("- ", "* ")):
+                    d.add_paragraph(s[2:], style="List Bullet")
+                else:
+                    d.add_paragraph(s)
+            out = unique_path(src.parent, stem, ".docx")
+            d.save(str(out))
+        elif fmt == "txt":
+            out = unique_path(src.parent, stem, ".txt")
+            out.write_text(_md_plain(md), encoding="utf-8")
+        else:
+            out = unique_path(src.parent, stem, ".md")
+            out.write_text(md, encoding="utf-8")
+        detik = int(info.get("duration") or 0)
+        note = "transkrip + rangkuman" + (f" · {detik // 60} mnt {detik % 60} dtk" if detik else "")
+        return [Result(src, files=[out], note=note)]
+    return run
+
+
 TOOLS = [
     Tool("md", "Ke Markdown (.md)", frozenset(SUPPORTED),
          "PDF, Word, PowerPoint, Excel, CSV, JSON, TXT, gambar", "text", tool_md,
@@ -991,8 +1143,17 @@ TOOLS = [
          "Satu JPG per halaman, disimpan di folder baru."),
     Tool("pdf2txt", "PDF → Teks (.txt)", _fs(".pdf"), "PDF", "files", tool_pdf_txt,
          "Mengambil teks per halaman (PDF scan: gunakan Ke Markdown + AI)."),
-    Tool("pdf2docx", "PDF → Word (.docx, teks saja)", _fs(".pdf"), "PDF", "files", tool_pdf_docx,
-         "Hanya teks; gambar dan tata letak asli tidak ikut."),
+    Tool("pdf2docx", "PDF → Word (.docx, teks + halaman scan)", _fs(".pdf"), "PDF", "files",
+         tool_pdf_docx, "Teks dirapikan; halaman hasil scan ditempel sebagai gambar agar tetap terbaca."),
+    Tool("video2md", "Video → Markdown (transkrip + rangkuman)", frozenset(MEDIA_EXT),
+         "video/audio: mp4, mkv, mov, webm, mp3, m4a, …", "files", tool_video("md"),
+         "Butuh ffmpeg + AI. Suara video diubah menjadi transkrip lalu dirangkum."),
+    Tool("video2txt", "Video → Teks (.txt)", frozenset(MEDIA_EXT),
+         "video/audio", "files", tool_video("txt"),
+         "Sama seperti Markdown, disimpan sebagai teks polos (.txt)."),
+    Tool("video2docx", "Video → Word (.docx)", frozenset(MEDIA_EXT),
+         "video/audio", "files", tool_video("docx"),
+         "Transkrip + rangkuman langsung menjadi dokumen Word."),
     Tool("split", "Pisah PDF per halaman", _fs(".pdf"), "PDF", "files", tool_split,
          "Satu PDF per halaman, disimpan di folder baru."),
     Tool("extract", "Ambil halaman PDF…", _fs(".pdf"), "PDF", "files", tool_extract,

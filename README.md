@@ -11,15 +11,19 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 ## Fitur
 
 - **Hotkey global** (bawaan `Ctrl+Alt+A`) → screenshot → jawaban AI di jendela melayang
-- **Tampilan modern dan mudah dipakai:** empat tab yang jelas (**Tanya**, **Chat**, **Konversi**, **Tulis ulang**), tombol Scan yang besar, dan mode jawaban berupa tombol pilihan
+- **Tampilan modern dan mudah dipakai:** lima tab yang jelas (**Tanya**, **Chat**, **Konversi**, **Rapat**, **Tulis ulang**), tombol Scan yang besar, dan mode jawaban berupa tombol pilihan
 - **Lima tema warna:** Obsidian Glass (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua; ganti kapan saja di Pengaturan tanpa restart. Di Windows 11 tampilannya memakai efek kaca (sudut membulat, title bar gelap, latar semi-transparan)
 - **Panduan untuk pengguna baru** yang muncul saat pertama kali dibuka, termasuk cara memasang API key
-- **Converter file (seret & lepas) ala iLovePDF:** ke Markdown, ke PDF, gabung PDF, PDF → gambar/teks/Word, pisah, ambil halaman, putar, dan kompres PDF, tanpa perlu membuka website
+- **Converter file (seret & lepas) ala iLovePDF:** ke Markdown, ke PDF, gabung PDF, PDF → gambar/teks/Word (termasuk halaman hasil scan), **video → Markdown/teks/Word**, pisah, ambil halaman, putar, dan kompres PDF, tanpa perlu membuka website
 - **Tulis ulang teks:** mode **Parafrase** dan **Humanize** (membuat tulisan terdengar lebih natural), dengan pilihan gaya dan bahasa hasil
 - **Pilih area layar** (`Ctrl+Alt+S`): seret mouse untuk memilih bagian layar saja, jadi hasilnya lebih akurat dan lebih cepat
 - **Tanya lanjutan:** ketik pertanyaan susulan di jendela (mis. "jelaskan kenapa"), AI tetap ingat layar tadi
 - **Auto scan saat menggulir** (`Ctrl+Alt+W`): pantau layar otomatis — setiap kali kamu berhenti menggulir, layar dipotret dan dijawab, lalu berlanjut sampai kamu menekan **Stop auto scan** atau `Esc`. Cocok untuk membaca materi panjang atau e-book
 - **Auto scan realtime:** layar dipantau terus-menerus, jadi jawaban langsung dibuat begitu isi layar berubah (soal baru muncul) tanpa perlu menggulir. Pilih mode **Realtime** atau **Saat menggulir** di Pengaturan
+- **Rekam rapat (Google Meet / Zoom)**: selama jendela rapat aktif, layar dipotret berkala dan AI mengambil **teks rapat**
+  (caption/slide); saat rapat selesai semuanya dirangkum jadi catatan `.md` + transkrip `.txt`. Bisa mulai otomatis, dan
+  gambar tetap hanya di memori
+- **API key disandikan** memakai Windows DPAPI (tidak lagi tersimpan sebagai teks biasa) — lihat [`SECURITY.md`](SECURITY.md)
 - **Proteksi privasi aktif** — tutup area terlarang pada screenshot (KTP, chat pribadi, daftar nilai) dan sensor email/API key/nomor telepon/NIK otomatis **sebelum** dikirim; hasilnya dipulihkan lagi untukmu
 - **Smart Context** — jawaban menyesuaikan aplikasi aktif: perbaikan kode siap salin di VS Code, rumus siap tempel di Excel, draf balasan sopan di email/chat, rangkuman materi saat menonton video
 - **Referensi folder lokal** — tunjuk satu folder materi kuliah; jawaban Chat & Scan layar bisa merujuk dokumenmu sendiri (PDF/DOCX/PPTX/XLSX/CSV/MD/TXT) dengan menyebut nama filenya, tanpa mengunggah apa pun saat mengindeks
@@ -29,7 +33,7 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 - **Riwayat jawaban tersimpan & bisa dicari** — semua jawaban lama bisa dibuka lagi setelah program ditutup, lalu disalin atau disimpan sebagai `.md`
 - **Tombol "Catat"** — ubah satu jawaban menjadi catatan belajar rapi (poin kunci, istilah penting, "Ingat") dan simpan otomatis sebagai file
 - **Tab Chat dengan lampiran file** (baru, terpisah dari scan layar): tanya apa saja sambil melampirkan gambar, PDF, Word, PowerPoint, Excel, CSV, JSON, atau teks — bisa seret & lepas, dan percakapannya bersambung (AI ingat pesan sebelumnya)
-- **Satu tingkat (Standar, Gemini 3.6 Flash)** dan **penghitung token** di jendela, supaya kamu tahu pemakaian API-mu
+- **Satu tingkat (Standar, Gemini 3.5 Flash Lite)** dan **penghitung token** di jendela, supaya kamu tahu pemakaian API-mu
 - **Cepat & hemat:** jawaban Gemini tidak memakai mode "berpikir panjang", gambar dikirim 1280×720, koneksi dipakai ulang, dan **layar yang sama tidak dikirim dua kali** (jawaban dari cache, 0 token)
 - **Ramah penyimpanan:** screenshot **tidak pernah ditulis ke disk** — hanya diproses di memori lalu dilepas, jadi tidak memakan ruang penyimpanan
 - **Tiga mode:** Direct (jawaban singkat), Jelaskan (jawaban + alasan), Terjemah (terjemahan teks di layar)
