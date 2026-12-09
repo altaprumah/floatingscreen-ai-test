@@ -41,13 +41,16 @@ import converters as cv
 import ai
 import rewrite as rw
 import changelog
+import context_detect
+import knowledge
+import privacy
 import store
 import theme
 import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.13.0"
+__version__ = "3.14.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -93,6 +96,14 @@ DEFAULTS = {
     "tier": "hemat",
     "tokens_used": 0,
     "save_history": True,
+    "privacy_mask_zones": [],
+    "privacy_mask_enabled": True,
+    "privacy_mask_style": "solid",
+    "privacy_redact_text": True,
+    "smart_context": True,
+    "kb_folder": "",
+    "kb_enabled": False,
+    "kb_use_on_scan": True,
     "rewrite_mode": "parafrase",
     "rewrite_style": "standar",
     "rewrite_lang": "auto",
@@ -2002,6 +2013,8 @@ class Overlay:
         self.update_mode()
         self.update_hints()
         self.refresh_engine()
+        self.refresh_privacy()
+        self.refresh_kb_toggle()
 
     # ---------- bangun UI ----------
     def _build(self):
@@ -2041,6 +2054,8 @@ class Overlay:
         self.status.pack(side="left", padx=px(12), pady=px(4))
         self.token_lbl = tk.Label(foot, bg=BG, fg=MUTED, font=(FONT, 8), anchor="e")
         self.token_lbl.pack(side="right", padx=(0, px(6)))
+        self.privacy_lbl = tk.Label(foot, bg=BG, fg=GREEN, font=(FONT, 8, "bold"), anchor="e")
+        self.privacy_lbl.pack(side="right", padx=(0, px(8)))
         self.set_tokens(0, 0)
         grip = tk.Label(foot, text="◢", bg=BG, fg=MUTED,
                         cursor="size_nw_se" if sys.platform == "win32" else "bottom_right_corner")
@@ -2096,12 +2111,25 @@ class Overlay:
         self.mode_hint = tk.Label(mrow, bg=BG, fg=MUTED, font=(FONT, 8), anchor="w")
         self.mode_hint.pack(fill="x", pady=(px(3), 0))
 
+        # toggle cepat referensi lokal (hanya tampil bila fitur tersedia)
+        self.v_kb_scan = tk.BooleanVar(value=bool(self.app.cfg["kb_use_on_scan"]))
+        self.kb_chk = tk.Checkbutton(
+            mrow, text="Pakai referensi lokal", variable=self.v_kb_scan,
+            command=self._toggle_kb_scan, highlightthickness=0, bd=0, bg=BG, fg=MUTED,
+            selectcolor=FIELD, activebackground=BG, activeforeground=FG, font=(FONT, 8),
+            anchor="w", cursor="hand2")
+        if self.app.kb_ready():
+            self.kb_chk.pack(fill="x", pady=(px(4), 0))
+
         # judul area jawaban + alat kecil
         arow = tk.Frame(v, bg=BG)
         arow.pack(fill="x", padx=pad, pady=(px(8), px(3)))
         tk.Label(arow, text="Jawaban", bg=BG, fg=FG, font=(FONT, 9, "bold")).pack(side="left")
         self.copy_btn = ui.Pill(arow, "Salin", self.copy_answer, kind="secondary", size=8, pady=3, padx=10)
         self.copy_btn.pack(side="right")
+        self.extract_btn = ui.Pill(arow, "Ekstrak", self.extract_answer, kind="ghost",
+                                   size=8, pady=3, padx=8)
+        self.extract_btn.pack(side="right", padx=(0, px(4)))
         ui.Pill(arow, "A+", lambda: self.change_font(+1), kind="ghost", size=8, pady=3, padx=8).pack(
             side="right", padx=(0, px(4)))
         ui.Pill(arow, "A−", lambda: self.change_font(-1), kind="ghost", size=8, pady=3, padx=8).pack(
@@ -2205,10 +2233,57 @@ class Overlay:
         self.set_tokens(self.app.tokens_session, int(self.app.cfg["tokens_used"] or 0),
                         self.engine_label())
 
+    def refresh_privacy(self):
+        """Indikator kecil di footer bila proteksi privasi aktif."""
+        try:
+            if not self.app.privacy_active():
+                self.privacy_lbl.config(text="", fg=MUTED)
+                return
+            zones = len(privacy.normalize_zones(self.app.cfg["privacy_mask_zones"])) \
+                if self.app.cfg["privacy_mask_enabled"] else 0
+            parts = ["Privasi ✓"]
+            if zones:
+                parts.append(f"{zones} zona")
+            if self.app.cfg["privacy_redact_text"]:
+                parts.append("sensor")
+            self.privacy_lbl.config(text=" · ".join(parts), fg=GREEN)
+        except Exception:  # noqa: BLE001
+            self.privacy_lbl.config(text="", fg=MUTED)
+
+    def ctx_prefix(self) -> str:
+        """Awalan status berisi konteks aplikasi aktif (Smart Context)."""
+        try:
+            if not self.app.cfg["smart_context"]:
+                return ""
+            ctx = self.app._active_ctx or {}
+            if ctx.get("kind", "general") == "general":
+                return ""
+            return f"Konteks: {ctx.get('label', '')} · "
+        except Exception:  # noqa: BLE001
+            return ""
+
     def update_mode(self):
         mode = self.app.cfg["mode"]
         self.mode_seg.set(mode)
         self.mode_hint.config(text=MODE_HINTS.get(mode, ""))
+
+    def _toggle_kb_scan(self):
+        """Simpan pilihan cepat 'Pakai referensi lokal' dari tab Tanya."""
+        self.app.cfg["kb_use_on_scan"] = bool(self.v_kb_scan.get())
+        self.app.cfg.save()
+        self.set_status("Referensi lokal " + ("dipakai." if self.v_kb_scan.get() else "dimatikan."),
+                        MUTED)
+
+    def refresh_kb_toggle(self):
+        """Tampilkan/sembunyikan toggle referensi sesuai ketersediaan indeks."""
+        try:
+            if self.app.kb_ready():
+                if not self.kb_chk.winfo_manager():
+                    self.kb_chk.pack(fill="x", pady=(px(4), 0))
+            elif self.kb_chk.winfo_manager():
+                self.kb_chk.pack_forget()
+        except Exception:  # noqa: BLE001
+            pass
 
     def update_hints(self):
         c = self.app.cfg
@@ -2233,6 +2308,8 @@ class Overlay:
         self.update_mode()
         self.update_hints()
         self.refresh_engine()
+        self.refresh_privacy()
+        self.refresh_kb_toggle()
         self.chatp._style()
         if not self.answer_ready and not self._processing and not self.app.autoscan:
             self.set_text(self.ready_text())
@@ -2380,7 +2457,8 @@ class Overlay:
         if ok:
             self.answer, self.answer_ready = text, True
             self.set_text(text)
-            self.set_status(f"Selesai · {elapsed:.1f} dtk" + self._tok(usage), GREEN)
+            self.set_status(self.ctx_prefix() + f"Selesai · {elapsed:.1f} dtk" + self._tok(usage),
+                            GREEN)
             if self.app.cfg["auto_copy"]:
                 self.copy_answer(silent=True)
             self._arm_autohide()
@@ -2403,7 +2481,8 @@ class Overlay:
         if ok:
             self.answer, self.answer_ready = text, True
             self.set_text(text)
-            self.set_status(f"Selesai · {elapsed:.1f} dtk" + self._tok(usage), GREEN)
+            self.set_status(self.ctx_prefix() + f"Selesai · {elapsed:.1f} dtk" + self._tok(usage),
+                            GREEN)
             if self.app.cfg["auto_copy"]:
                 self.copy_answer(silent=True)
             self._arm_autohide()
@@ -2423,6 +2502,45 @@ class Overlay:
             if self._copy_job:
                 self.win.after_cancel(self._copy_job)
             self._copy_job = self.win.after(1200, lambda: self.copy_btn.config(text="Salin"))
+
+    # ---------- ekstrak kode / rumus ----------
+    @staticmethod
+    def extract_payload(text: str) -> str:
+        """Ambil hanya blok kode / baris rumus dari jawaban (tanpa kalimat penjelasan)."""
+        if not text:
+            return ""
+        blocks = re.findall(r"```[a-zA-Z0-9_+-]*\n(.*?)```", text, flags=re.S)
+        if blocks:
+            return "\n\n".join(b.strip() for b in blocks if b.strip())
+        lines = []
+        for line in text.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            if (s.startswith(("=", "$", "def ", "class ", "function ", "import ", "from ",
+                              "SELECT", "select", "#", "//"))
+                    or ("=" in s and " " not in s.split("=")[0].strip()[-1:])
+                    or re.match(r"^[A-Za-z0-9_ ]+\s*=\s*[A-Z][A-Z0-9]+\(.+\)$", s)):
+                lines.append(s)
+        return "\n".join(lines)
+
+    def extract_answer(self):
+        """Salin hanya bagian kode/rumus dari jawaban (satu klik)."""
+        if not self.answer:
+            self.set_status("Belum ada jawaban.", AMBER)
+            return
+        payload = self.extract_payload(self.answer)
+        if not payload:
+            self.set_status("Tidak ada blok kode/rumus pada jawaban ini.", AMBER)
+            return
+        self.app.root.clipboard_clear()
+        self.app.root.clipboard_append(payload)
+        self.app.root.update()
+        self.extract_btn.config(text="✓ Tersalin")
+        if self._copy_job:
+            self.win.after_cancel(self._copy_job)
+        self._copy_job = self.win.after(1200, lambda: self.extract_btn.config(text="Ekstrak"))
+        self.set_status("Kode/rumus tersalin ✓", GREEN)
 
     # ---------- auto scan: pindai saat pengguna menggulir ----------
     def begin_autoscan_session(self):
@@ -2898,6 +3016,49 @@ class SettingsWindow:
             row=self.row, column=0, columnspan=2, sticky="w")
         self.row += 1
 
+        # --- Privasi ---
+        self._section("PRIVASI")
+        self.v_redact = tk.BooleanVar(value=bool(cfg["privacy_redact_text"]))
+        self._check("Sensor otomatis teks sensitif (email, token, API key) sebelum kirim", self.v_redact)
+        self.v_mask = tk.BooleanVar(value=bool(cfg["privacy_mask_enabled"]))
+        self._check("Tutup zona terlarang pada screenshot", self.v_mask)
+        zrow = tk.Frame(frm, bg=BG)
+        ui.Pill(zrow, "Pilih zona terlarang…", self._pick_zones, kind="secondary",
+                size=9, pady=5).pack(side="left")
+        ui.Pill(zrow, "Hapus semua zona", self._clear_zones, kind="ghost",
+                size=8, pady=3, padx=8).pack(side="left", padx=(px(6), 0))
+        self.zone_lbl = tk.Label(zrow, text="", bg=BG, fg=MUTED, font=(FONT, 8))
+        self.zone_lbl.pack(side="left", padx=px(8))
+        self._add("Zona masking", zrow)
+        self.priv_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
+                                 wraplength=px(430), justify="left", anchor="w")
+        self._add("", self.priv_lbl)
+        self._refresh_zone_lbl()
+
+        # --- Smart context ---
+        self.v_ctx = tk.BooleanVar(value=bool(cfg["smart_context"]))
+        self._check("Sesuaikan jawaban dengan aplikasi aktif (Smart Context)", self.v_ctx)
+
+        # --- Referensi lokal ---
+        self._section("REFERENSI LOKAL (BASIS PENGETAHUAN PRIBADI)")
+        self.v_kb = tk.BooleanVar(value=bool(cfg["kb_enabled"]))
+        self._check("Aktifkan referensi dari folder lokal", self.v_kb)
+        self.v_kb_scan = tk.BooleanVar(value=bool(cfg["kb_use_on_scan"]))
+        self._check("Pakai referensi juga saat Scan layar", self.v_kb_scan)
+        kbrow = tk.Frame(frm, bg=BG)
+        ui.Pill(kbrow, "Pilih folder…", self._pick_kb_folder, kind="secondary",
+                size=9, pady=5).pack(side="left")
+        ui.Pill(kbrow, "Perbarui indeks", self._sync_kb, kind="ghost",
+                size=9, pady=5).pack(side="left", padx=(px(6), 0))
+        self._add("Folder referensi", kbrow)
+        self.kb_folder_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 8),
+                                      wraplength=px(430), justify="left", anchor="w")
+        self._add("", self.kb_folder_lbl)
+        self.kb_lbl = tk.Label(frm, text="", bg=BG, fg=MUTED, font=(FONT, 9),
+                               wraplength=px(430), justify="left", anchor="w")
+        self._add("Status indeks", self.kb_lbl)
+        self._refresh_kb_lbl()
+
         # --- Tampilan ---
         self._section("TAMPILAN")
         self.v_theme = tk.StringVar(value=cfg["theme"] if cfg["theme"] in theme.THEMES else theme.DEFAULT)
@@ -3032,6 +3193,129 @@ class SettingsWindow:
             return
         self.test_lbl.config(text="Menguji…", fg=AMBER)
         start_connection_test(spec)
+    # ---------- privasi ----------
+    def _refresh_zone_lbl(self):
+        if not self.zone_lbl.winfo_exists():
+            return
+        zones = privacy.normalize_zones(self.app.cfg["privacy_mask_zones"])
+        self.zone_lbl.config(text=privacy.zones_summary(zones),
+                             fg=GREEN if zones else MUTED)
+        aktif = []
+        if zones and self.app.cfg["privacy_mask_enabled"]:
+            aktif.append("zona ditutup saat screenshot")
+        if self.app.cfg["privacy_redact_text"]:
+            aktif.append("teks sensitif disensor")
+        self.priv_lbl.config(
+            text=("Aktif: " + " · ".join(aktif)) if aktif else "Belum ada proteksi aktif.",
+            fg=GREEN if aktif else MUTED)
+
+    def _pick_zones(self):
+        """Pilih satu zona terlarang baru memakai pemilih area (layar beku)."""
+        self.win.attributes("-topmost", False)
+        self.win.withdraw()
+        self.app.root.update()
+        time.sleep(0.15)
+        try:
+            raw = grab_screen()
+        except Exception as e:  # noqa: BLE001
+            log.exception("Gagal mengambil layar untuk memilih zona")
+            self.win.deiconify()
+            self.win.attributes("-topmost", True)
+            self.set_priv_status(f"Gagal memilih zona: {e}", RED)
+            return
+        size = raw.size
+
+        def done(box):
+            try:
+                if box:
+                    norm = privacy.pixels_to_norm(box, size[0], size[1])
+                    if norm:
+                        zones = privacy.normalize_zones(self.app.cfg["privacy_mask_zones"])
+                        zones.append(norm)
+                        self.app.cfg["privacy_mask_zones"] = zones
+                        self.app.cfg.save()
+                        self._refresh_zone_lbl()
+                        self.app.overlay.refresh_privacy()
+                        self.set_priv_status(f"Zona ditambahkan · {len(zones)} aktif.", GREEN)
+            finally:
+                raw.close()
+                self.win.deiconify()
+                self.win.attributes("-topmost", True)
+                self.win.lift()
+
+        AreaSelector(self.app, raw, done)
+
+    def _clear_zones(self):
+        self.app.cfg["privacy_mask_zones"] = []
+        self.app.cfg.save()
+        self._refresh_zone_lbl()
+        self.app.overlay.refresh_privacy()
+        self.set_priv_status("Semua zona dihapus.", MUTED)
+
+    def set_priv_status(self, msg: str, color=None):
+        if not self.priv_lbl.winfo_exists():
+            return
+        self.priv_lbl.config(text=msg, fg=color or MUTED)
+
+    # ---------- referensi lokal ----------
+    def _refresh_kb_lbl(self):
+        if not self.kb_lbl.winfo_exists():
+            return
+        folder = self.app.cfg["kb_folder"]
+        self.kb_folder_lbl.config(text=folder or "Belum dipilih.",
+                                  fg=FG if folder else MUTED)
+        try:
+            st = knowledge.stats(self.app.kb_data())
+        except Exception:  # noqa: BLE001
+            st = {"files": 0, "chunks": 0}
+        self.kb_lbl.config(
+            text=f"{st['files']} file · {st['chunks']} bagian terindeks",
+            fg=GREEN if st["chunks"] else MUTED)
+
+    def _pick_kb_folder(self):
+        self.win.attributes("-topmost", False)
+        try:
+            folder = filedialog.askdirectory(parent=self.win, title="Pilih folder referensi")
+        finally:
+            self.win.attributes("-topmost", True)
+        if folder:
+            self.app.cfg["kb_folder"] = folder
+            self.app.cfg["kb_enabled"] = True
+            self.v_kb.set(True)
+            self.app.cfg.save()
+            self._refresh_kb_lbl()
+            self.set_kb_progress(0, 0, "mulai mengindeks…")
+            self._sync_kb()
+
+    def _sync_kb(self):
+        folder = self.app.cfg["kb_folder"]
+        if not folder:
+            self.kb_lbl.config(text="Pilih folder dulu.", fg=AMBER)
+            return
+        self.app.sync_knowledge(folder)
+
+    def set_kb_progress(self, done: int, total: int, name: str = ""):
+        if not self.kb_lbl.winfo_exists():
+            return
+        if total:
+            self.kb_lbl.config(text=f"Mengindeks {done}/{total} · {name}", fg=AMBER)
+        else:
+            self.kb_lbl.config(text=name or "Mengindeks…", fg=AMBER)
+
+    def set_kb_ready(self, res, error=None):
+        if not self.kb_lbl.winfo_exists():
+            return
+        if error:
+            self.kb_lbl.config(text=f"Gagal: {error}", fg=RED)
+            return
+        res = res or {}
+        self.kb_lbl.config(
+            text=f"Selesai · {res.get('files', 0)} file · {res.get('chunks', 0)} bagian"
+                 f" (+{res.get('added', 0)} baru, {res.get('updated', 0)} diperbarui,"
+                 f" {res.get('removed', 0)} dihapus, {res.get('skipped', 0)} dilewati)",
+            fg=GREEN)
+        self._refresh_kb_lbl()
+
     def _pick_theme(self, key: str):
         self.v_theme.set(key)
         for k, sw_ in self.swatches.items():
@@ -3076,6 +3360,11 @@ class SettingsWindow:
         cfg["check_updates"] = bool(self.v_upd.get())
         cfg["auto_update"] = bool(self.v_autoupd.get())
         cfg["save_history"] = bool(self.v_hist.get())
+        cfg["privacy_redact_text"] = bool(self.v_redact.get())
+        cfg["privacy_mask_enabled"] = bool(self.v_mask.get())
+        cfg["smart_context"] = bool(self.v_ctx.get())
+        cfg["kb_enabled"] = bool(self.v_kb.get())
+        cfg["kb_use_on_scan"] = bool(self.v_kb_scan.get())
         cfg["theme"] = self.v_theme.get()
         cfg.data.update(hk)
 
@@ -3218,6 +3507,82 @@ class App:
             store.add(kind, question, answer, mode, tokens)
         except Exception:  # noqa: BLE001
             log.exception("Gagal menyimpan riwayat")
+
+    # ---------- proteksi privasi ----------
+    def _apply_privacy_mask(self, img):
+        """Tutup zona terlarang pada screenshot, hanya di memori."""
+        if not self.cfg["privacy_mask_enabled"]:
+            return img
+        zones = privacy.normalize_zones(self.cfg["privacy_mask_zones"])
+        if not zones:
+            return img
+        try:
+            return privacy.apply_mask_zones(img, zones, style=self.cfg["privacy_mask_style"])
+        except Exception:  # noqa: BLE001
+            log.exception("Gagal menutup zona privasi")
+            return img
+
+    def redact(self, text: str):
+        """Sensor teks sensitif sebelum dikirim. Mengembalikan (teks, mapping)."""
+        if not self.cfg["privacy_redact_text"]:
+            return text, {}
+        try:
+            return privacy.redact_text(text)
+        except Exception:  # noqa: BLE001
+            log.exception("Gagal menyensor teks")
+            return text, {}
+
+    def privacy_active(self) -> bool:
+        """True bila ada proteksi privasi yang benar-benar aktif."""
+        zones = self.cfg["privacy_mask_enabled"] and bool(
+            privacy.normalize_zones(self.cfg["privacy_mask_zones"]))
+        return bool(zones or self.cfg["privacy_redact_text"])
+
+    # ---------- referensi lokal ----------
+    def kb_data(self):
+        """Indeks referensi lokal (dimuat malas, tidak memperlambat startup)."""
+        if self._kb_cache is None:
+            self._kb_cache = knowledge.load()
+        return self._kb_cache
+
+    def kb_ready(self) -> bool:
+        """True bila referensi lokal aktif dan indeks berisi sesuatu."""
+        if not (self.cfg["kb_enabled"] and self.cfg["kb_folder"]):
+            return False
+        try:
+            return not knowledge.is_empty(self.kb_data())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def kb_context(self, query: str) -> tuple:
+        """Cari referensi relevan. Mengembalikan (blok_konteks, daftar_sumber)."""
+        if not self.kb_ready() or not (query or "").strip():
+            return "", []
+        try:
+            chunks = knowledge.search(query, data=self.kb_data())
+        except Exception:  # noqa: BLE001
+            log.exception("Pencarian referensi lokal gagal")
+            return "", []
+        if not chunks:
+            return "", []
+        return knowledge.format_context(chunks), knowledge.sources(chunks)
+
+    def sync_knowledge(self, folder: str):
+        """Indeks ulang folder referensi di thread daemon (melapor lewat event)."""
+        if self.kb_busy:
+            return
+        self.kb_busy = True
+        threading.Thread(target=self._kb_worker, daemon=True, args=(folder,)).start()
+
+    def _kb_worker(self, folder: str):
+        try:
+            res = knowledge.sync_folder(
+                folder, progress=lambda d, t, n: post(("kb_progress", d, t, n)))
+            self._kb_cache = None
+            post(("kb_ready", res, None))
+        except Exception as e:  # noqa: BLE001
+            log.exception("Gagal mengindeks folder referensi")
+            post(("kb_ready", None, str(e)))
 
     def _refresh_overlay_rect(self):
         """Simpan kotak jendela (koordinat layar) agar pemantau realtime mengabaikan area itu."""
@@ -3548,6 +3913,22 @@ class App:
             if ev[2]:
                 self.record("chat", ev[5] if len(ev) > 5 else "", ev[1],
                             mode=self.cfg["tier"], tokens=(usage or {}).get("total", 0))
+        elif kind == "privacy_note":
+            if self.overlay.is_visible():
+                self.overlay.set_status(ev[1], AMBER)
+            else:
+                self._notify(ev[1])
+        elif kind == "kb_progress":
+            if self.settings is not None:
+                self.settings.set_kb_progress(ev[1], ev[2], ev[3])
+        elif kind == "kb_ready":
+            self.kb_busy = False
+            if self.settings is not None:
+                self.settings.set_kb_ready(ev[1], ev[2])
+            if ev[2]:
+                self._notify(f"Indeks referensi gagal: {ev[2]}")
+            elif ev[1]:
+                self._notify(f"Referensi siap: {ev[1]['files']} file · {ev[1]['chunks']} bagian")
         elif kind == "history":
             self.show_history()
         elif kind == "notes_result":
@@ -3661,6 +4042,7 @@ class App:
             self.overlay.set_status("Masih memproses, coba lagi sebentar…", AMBER)
             return
         self.autoscan, self.autoscan_count = True, 0
+        self._detect_context()          # sesi auto scan: catat aplikasi yang sedang dipantau
         self.chat = None                       # tiap pindai berdiri sendiri (tidak menumpuk riwayat)
         mode = self.cfg["auto_scan_mode"]
         if mode == "scroll":
@@ -3712,7 +4094,7 @@ class App:
             if frame is not None:               # realtime: pakai potret yang sudah diambil pemantau
                 if hasattr(frame, "bgra"):      # mss.ScreenShot -> gambar (hanya saat dipakai)
                     frame = Image.frombytes("RGB", frame.size, frame.bgra, "raw", "BGRX")
-                img = prepare_image(frame)
+                img = prepare_image(self._apply_privacy_mask(frame))
                 frame.close()
             else:                               # mode gulir: potret sekarang
                 if not getattr(self.overlay, "no_capture", False):
@@ -3720,7 +4102,7 @@ class App:
                     self.root.update()
                     time.sleep(0.08)
                 raw = grab_screen()
-                img = prepare_image(raw)        # hanya di memori, tidak pernah ditulis ke disk
+                img = prepare_image(self._apply_privacy_mask(raw))   # hanya di memori
                 raw.close()                     # buffer layar penuh dilepas segera
         except Exception as e:  # noqa: BLE001
             log.exception("Auto scan: screenshot gagal")
@@ -3732,7 +4114,7 @@ class App:
             return
 
         # Layar yang sama persis tidak perlu dikirim ulang ke AI: hemat kuota dan terasa instan.
-        ckey = (self.cfg["mode"], screen_key(img))
+        ckey = (self.cfg["mode"], self._active_ctx.get("kind", "general"), screen_key(img))
         cached = self.answer_cache.get(ckey)
         if cached:
             self.autoscan_count += 1
@@ -3749,7 +4131,7 @@ class App:
         n = self.autoscan_count
         self.overlay.begin_autoscan(n)
         self.overlay.show()
-        prompt = MODES[self.cfg["mode"]][1] + NO_MD
+        prompt = MODES[self.cfg["mode"]][1] + NO_MD + self._context_addon()
         threading.Thread(target=self._autoscan_worker, daemon=True,
                          args=(img, self.ai_spec(), prompt, n, ckey)).start()
 
@@ -3769,6 +4151,9 @@ class App:
             img = None                          # lepas referensi gambar secepat mungkin
 
     def start_ask(self, area: bool = False):
+        # Deteksi konteks PALING AWAL, sebelum jendela program muncul/berubah fokus,
+        # agar yang terdeteksi benar-benar aplikasi milik pengguna.
+        self._detect_context()
         if self.autoscan:
             self.stop_autoscan("Auto scan dihentikan (scan manual dijalankan).")
         if self.busy:
@@ -3793,7 +4178,7 @@ class App:
             if area:
                 AreaSelector(self, raw, lambda box: self._on_area(raw, box))
             else:
-                img = prepare_image(raw)      # hanya di memori; tidak pernah ditulis ke disk
+                img = prepare_image(self._apply_privacy_mask(raw))   # hanya di memori
                 raw.close()                   # buffer layar penuh langsung dilepas
                 self._submit(img)
         except Exception as e:  # noqa: BLE001
@@ -3808,7 +4193,8 @@ class App:
             self.busy = False
             return
         try:
-            img = prepare_image(raw.crop(box))
+            # masking dilakukan pada `raw` penuh sebelum crop agar koordinat layar tetap presisi
+            img = prepare_image(self._apply_privacy_mask(raw).crop(box))
             raw.close()
             self._submit(img)
         except Exception as e:  # noqa: BLE001
@@ -3823,8 +4209,66 @@ class App:
         self.overlay.begin_streaming()
         self.overlay.show()
         prompt = MODES[self.cfg["mode"]][1] + NO_MD
+        prompt += self._context_addon()
+        prompt += self._kb_addon_for_scan(img)
         threading.Thread(target=self._worker, daemon=True,
                          args=(img, self.ai_spec(), prompt)).start()
+
+    def _detect_context(self):
+        """Catat aplikasi aktif (dipakai untuk menyesuaikan prompt & cache)."""
+        if not self.cfg["smart_context"]:
+            self._active_ctx = {"kind": "general", "label": "Umum", "hint": "",
+                                "prompt_addon": ""}
+            return
+        try:
+            info = context_detect.get_active_window()
+            if context_detect.is_self_window(info):
+                info = {"hwnd": 0, "title": "", "process": "", "pid": 0}
+            self._active_ctx = context_detect.classify_context(info)
+        except Exception:  # noqa: BLE001
+            log.exception("Deteksi konteks gagal")
+            self._active_ctx = {"kind": "general", "label": "Umum", "hint": "",
+                                "prompt_addon": ""}
+
+    def _context_addon(self) -> str:
+        """Tambahan prompt sesuai aplikasi aktif (Smart Context)."""
+        if not self.cfg["smart_context"]:
+            return ""
+        if self.cfg["mode"] == "terjemah":      # mode terjemah tetap fokus menerjemahkan
+            return ""
+        ctx = self._active_ctx or {}
+        if ctx.get("kind", "general") == "general":
+            return ""
+        addon = ctx.get("prompt_addon") or ""
+        return ("\n\n" + addon) if addon else ""
+
+    def _scan_query_hint(self) -> str:
+        """Teks pertanyaan yang bisa dipakai mencari referensi saat scan gambar.
+
+        Scan gambar tidak punya teks kueri. Daripada mengirim referensi acak (yang justru
+        menyesatkan), kita pakai pertanyaan yang benar-benar ada: isi kolom tanya lanjutan bila
+        pengguna sudah mengetik, atau pertanyaan terakhir (chat/tanya lanjutan). Tanpa itu,
+        referensi dilewati agar jawaban scan tetap cepat & akurat.
+        """
+        try:
+            if self.overlay.has_typed():
+                return self.overlay.entry.get().strip()
+        except Exception:  # noqa: BLE001
+            pass
+        return (getattr(self, "_last_query", "") or "").strip()
+
+    def _kb_addon_for_scan(self, img) -> str:
+        """Sisipkan referensi lokal untuk scan layar, hanya bila ada kueri nyata."""
+        if not (self.cfg["kb_use_on_scan"] and self.kb_ready()):
+            return ""
+        query = self._scan_query_hint()
+        if not query:
+            return ""
+        blok, srcs = self.kb_context(query)
+        if not blok:
+            return ""
+        self._kb_sources_used = srcs
+        return "\n\n" + blok
 
     def _worker(self, img, spec, prompt):
         t0 = time.time()
@@ -3864,14 +4308,23 @@ class App:
             return
         self.busy = True
         self.overlay.begin_followup(text)
+        self._last_query = text
+        # sensor teks sensitif + referensi lokal untuk pertanyaan lanjutan
+        safe, mapping = self.redact(text)
+        self._followup_map = mapping
+        blok, _srcs = self.kb_context(text)
+        prompt = FOLLOWUP_PREFIX + safe + NO_MD
+        if blok:
+            prompt += "\n\n" + blok
         threading.Thread(target=self._followup_worker, daemon=True,
-                         args=(self.chat, FOLLOWUP_PREFIX + text + NO_MD)).start()
+                         args=(self.chat, prompt, mapping)).start()
 
-    def _followup_worker(self, chat, prompt):
+    def _followup_worker(self, chat, prompt, mapping=None):
         t0 = time.time()
         try:
             resp = chat.send_message(prompt)
             text = clean_markdown(resp.text or "") or "(Tidak ada teks yang dikembalikan.)"
+            text = privacy.unredact_text(text, mapping)
             post(("followup_answer", text, True, time.time() - t0, resp.usage))
         except Exception as e:  # noqa: BLE001
             log.exception("Pertanyaan lanjutan gagal")
@@ -3907,6 +4360,7 @@ class App:
             self.open_settings()
             return
         self.chat_busy = True
+        self._last_query = text
         panel.begin(text, files)
         threading.Thread(target=self._chat_worker, daemon=True,
                          args=(text, [Path(f) for f in files], self.ai_spec())).start()
@@ -3920,7 +4374,9 @@ class App:
             if self.chat_ai is None or self.chat_ai_key != ckey:
                 self.chat_ai, self.chat_ai_key = client.chats.create(model=client.model), ckey
 
-            contents, labels = [text], []
+            safe_text, mapping = self.redact(text)
+            contents, labels = [safe_text], []
+            redacted = privacy.count_redactions(mapping)
             for path in files:
                 ext = path.suffix.lower()
                 if ext in cv.IMAGE_EXT:
@@ -3944,15 +4400,27 @@ class App:
                         continue
                     if len(body) > ChatPanel.FILE_CHARS:
                         body = body[:ChatPanel.FILE_CHARS] + "\n… (isi dipotong)"
+                    body, mp2 = self.redact(body)        # sensor juga isi dokumen lokal
+                    redacted += privacy.count_redactions(mp2)
+                    mapping.update(mp2)
                     contents.append(f"--- FILE: {path.name} ---\n{body}\n--- akhir {path.name} ---")
                     labels.append(path.name)
+            if redacted:
+                post(("privacy_note", privacy.summary(mapping)))
             if imgs:
                 contents.extend(imgs)
             if labels:
                 contents.append("Lampiran yang dikirim: " + "; ".join(labels) + ".")
 
+            blok, srcs = self.kb_context(text)       # referensi lokal (bila aktif)
+            if blok:
+                contents.append(blok)
+
             resp = self.chat_ai.send_message_stream(contents, self._chat_delta_poster())
             out = clean_markdown(resp.text or "").strip() or "(Tidak ada jawaban.)"
+            out = privacy.unredact_text(out, mapping)   # kembalikan data asli untuk pengguna
+            if srcs:
+                out += "\n\nReferensi: " + ", ".join(srcs)
             post(("chat_answer", out, True, time.time() - t0, resp.usage, text))
         except ValueError as e:                     # kesalahan yang bisa dijelaskan
             post(("chat_answer", str(e), False, time.time() - t0, None, text))
@@ -4023,8 +4491,12 @@ class App:
         t0 = time.time()
         try:
             client = self.get_client(spec)                 # hidup selama fungsi ini berjalan
-            out = rw.rewrite_text(client, client.model, text, mode, style, lang,
+            safe, mapping = self.redact(text)              # email/token tidak pernah terkirim
+            if mapping:
+                post(("privacy_note", privacy.summary(mapping)))
+            out = rw.rewrite_text(client, client.model, safe, mode, style, lang,
                                   progress=lambda i, n: post(("rewrite_progress", i, n)))
+            out = privacy.unredact_text(out, mapping)      # hasil tetap utuh bagi pengguna
             post(("rewrite_result", out, True, time.time() - t0,
                         rw.word_count(text), rw.word_count(out), client.usage_total, text))
         except ValueError as e:                            # kesalahan yang bisa dijelaskan ke pengguna

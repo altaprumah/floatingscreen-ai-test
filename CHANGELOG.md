@@ -5,6 +5,23 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.14.0] - 2026-12-09
+### Ditambahkan
+- **Proteksi Privasi Aktif** (`privacy.py`, tanpa tkinter):
+  - **Zona terlarang pada screenshot.** Tandai area yang selalu ditutup (mis. kolom NIK di KTP, chat pribadi, daftar nilai) memakai **Pilih zona terlarang…** di Pengaturan → Privasi. Koordinat disimpan ternormalisasi (0–1) sehingga tetap presisi saat DPI/resolusi berubah. Gaya: kotak hitam, piksel kasar, atau kabur — semuanya di memori, gambar asli tidak diubah.
+  - **Sensor teks sensitif lokal.** Sebelum dikirim, email, API key/token (`AIza…`, `sk-…`, `ghp_…`, `Bearer …`, JWT), nomor telepon Indonesia/internasional, NIK/nomor kartu (13–16 digit), dan nilai setelah `password:`/`token=` diganti placeholder konsisten (`[EMAIL_1]`, `[TOKEN_1]`, …). Angka biasa (tahun, harga, hasil hitungan) **tidak** ikut tersensor.
+  - **Pemulihan placeholder.** Hasil Tulis ulang dan Chat dikembalikan ke nilai asli secara lokal, jadi hasilnya tetap utuh bagi pengguna sementara data sensitif tidak pernah sampai ke server.
+  - Indikator **`Privasi ✓`** di footer (beserta jumlah zona & status sensor), dan pesan `N data sensitif disamarkan` saat terjadi.
+- **Smart Context (deteksi aplikasi aktif)** (`context_detect.py`, hanya `ctypes`): mengenali jendela aktif lewat Win32 (`GetForegroundWindow` + `QueryFullProcessImageNameW`) lalu mengklasifikasikannya menjadi **Kode / Spreadsheet / Dokumen / Pesan / Video / Umum**. Prompt otomatis menyesuaikan: perbaikan kode siap salin, rumus Excel siap tempel, draf balasan sopan, atau rangkuman materi. Deteksi dijalankan **paling awal** di `start_ask()` agar yang terbaca benar-benar aplikasi pengguna, dan jendela Floating AI sendiri diabaikan. Konteks juga masuk ke kunci cache jawaban.
+- **Badge konteks** di status (`Konteks: Kode · Selesai · 1.8 dtk`) dan tombol **Ekstrak** di baris alat jawaban untuk menyalin hanya blok kode/rumus tanpa kalimat penjelasan.
+- **Referensi Folder Lokal (basis pengetahuan pribadi)** (`knowledge.py`, tanpa dependensi baru): pilih satu folder materi; isinya dibaca lewat parser yang sudah ada (`converters.convert_local`, **tanpa memanggil AI**), dipecah menjadi potongan ~1.000 karakter dengan penanda bagian (`## Halaman N` / `## Slide N`), dan disimpan di `%APPDATA%\FloatingAI\knowledge_index.json`. Pencarian memakai **BM25 murni Python** + bonus kecocokan frasa dengan stopword ID/EN. Indeks diperbarui **inkremental** (hanya file baru/berubah, entri file yang dihapus ikut dibuang). Hasil dipakai di **Tab Chat** (dengan `Referensi: nama-file.pdf` di akhir jawaban) dan **Scan layar** (toggle cepat **Pakai referensi lokal**), dengan batas aman jumlah file/potongan agar RAM tetap ringan.
+- Bagian **Privasi**, **Smart Context**, dan **Referensi Lokal** di Pengaturan, lengkap dengan status zona, progres pengindeksan (`Mengindeks 12/40 · file.pdf`), dan ringkasan indeks (`24 file · 310 bagian terindeks`).
+- **Unit test** di `tests/` (61 test, `unittest` bawaan): `test_privacy.py`, `test_context_detect.py`, `test_knowledge.py`.
+### Catatan
+- Semua fitur baru berjalan **lokal** dan bisa dimatikan satu per satu di Pengaturan.
+- Pengindeksan tidak mengirim apa pun ke internet; PDF hasil scan tanpa teks dilewati, bukan dikirim ke AI.
+- Referensi lokal pada Scan layar memakai pertanyaan yang benar-benar ada (kolom tanya lanjutan / pertanyaan terakhir). Bila tidak ada teks pertanyaan, referensi dilewati agar jawaban scan tetap cepat dan tidak menyesatkan.
+
 ## [3.13.0] - 2026-12-09
 ### Ditambahkan
 - **Jawaban muncul bertahap (streaming).** Tab **Tanya** dan **Chat** kini menampilkan jawaban kata-per-kata begitu Gemini mulai menjawab, jadi tidak ada lagi layar kosong yang menunggu. Kalau server tidak mendukung streaming, program otomatis kembali ke cara biasa.

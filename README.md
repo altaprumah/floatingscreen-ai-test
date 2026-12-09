@@ -20,6 +20,9 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 - **Tanya lanjutan:** ketik pertanyaan susulan di jendela (mis. "jelaskan kenapa"), AI tetap ingat layar tadi
 - **Auto scan saat menggulir** (`Ctrl+Alt+W`): pantau layar otomatis — setiap kali kamu berhenti menggulir, layar dipotret dan dijawab, lalu berlanjut sampai kamu menekan **Stop auto scan** atau `Esc`. Cocok untuk membaca materi panjang atau e-book
 - **Auto scan realtime:** layar dipantau terus-menerus, jadi jawaban langsung dibuat begitu isi layar berubah (soal baru muncul) tanpa perlu menggulir. Pilih mode **Realtime** atau **Saat menggulir** di Pengaturan
+- **Proteksi privasi aktif** — tutup area terlarang pada screenshot (KTP, chat pribadi, daftar nilai) dan sensor email/API key/nomor telepon/NIK otomatis **sebelum** dikirim; hasilnya dipulihkan lagi untukmu
+- **Smart Context** — jawaban menyesuaikan aplikasi aktif: perbaikan kode siap salin di VS Code, rumus siap tempel di Excel, draf balasan sopan di email/chat, rangkuman materi saat menonton video
+- **Referensi folder lokal** — tunjuk satu folder materi kuliah; jawaban Chat & Scan layar bisa merujuk dokumenmu sendiri (PDF/DOCX/PPTX/XLSX/CSV/MD/TXT) dengan menyebut nama filenya, tanpa mengunggah apa pun saat mengindeks
 - **Jawaban muncul bertahap** (streaming) — tidak ada lagi layar kosong menunggu, teks langsung mengalir
 - **Riwayat jawaban tersimpan & bisa dicari** — semua jawaban lama bisa dibuka lagi setelah program ditutup, lalu disalin atau disimpan sebagai `.md`
 - **Tombol "Catat"** — ubah satu jawaban menjadi catatan belajar rapi (poin kunci, istilah penting, "Ingat") dan simpan otomatis sebagai file
@@ -62,6 +65,9 @@ Rujukan resmi Google: [penagihan Gemini API](https://ai.google.dev/gemini-api/do
 - **Tab Chat:** pilih tab **Chat**, tulis pertanyaan, dan lampirkan file bila perlu (tombol **Lampirkan** atau seret file ke jendela). Enter = kirim, Shift+Enter = baris baru, tombol **Bersihkan** untuk memulai percakapan baru. Cocok untuk membahas materi kuliah, meringkas PDF, atau menanyakan isi slide.
 - **Tingkat & biaya:** Pengaturan → **Koneksi Gemini** untuk memilih **tingkat biaya** (Hemat/Standar/Tinggi) dan melihat **token terpakai**. Token sesi ini juga tampil di pojok kanan bawah jendela.
 - **Riwayat & Catat:** klik ikon **jam** di header jendela (atau menu tray → **Riwayat jawaban…**). Cari jawaban lama, lalu **Salin**, **Simpan .md…**, atau **Catat** untuk mengubahnya menjadi catatan belajar yang tersimpan di `Documents\FloatingAI`. Bisa dimatikan di Pengaturan → **Simpan riwayat jawaban**.
+- **Privasi:** Pengaturan → **Privasi**. Aktifkan **Sensor otomatis teks sensitif** (email, token, API key, telepon, NIK) dan/atau **Tutup zona terlarang pada screenshot** — klik **Pilih zona terlarang…** lalu seret area yang ingin selalu ditutup. Status **Privasi ✓** muncul di footer.
+- **Smart Context:** Pengaturan → centang **Sesuaikan jawaban dengan aplikasi aktif**. Jawaban otomatis menyesuaikan konteks (kode, spreadsheet, dokumen, pesan, video) dan konteksnya tampil di status.
+- **Referensi lokal:** Pengaturan → **Referensi Lokal** → **Pilih folder…** (indeks dibuat otomatis, hanya file baru/berubah yang dibaca ulang). Di tab **Tanya** tersedia toggle cepat **Pakai referensi lokal**.
 - **Tab Konversi:** seret file ke kotak, pilih tujuan di **Ubah ke**, hasilnya tersimpan di samping file asli.
 - **Tab Tulis ulang:** tempel teks, pilih **Parafrase** atau **Humanize**, lalu klik **Tulis ulang**.
 - **Tema warna:** Pengaturan (roda gigi di pojok kanan atas) → Tampilan → pilih Matte Indigo, Putih, Abu-abu, Ungu, atau Biru Tua.
@@ -126,7 +132,8 @@ Semua hotkey bisa diubah di **Pengaturan (⚙)**.
 ## Privasi dan keamanan
 
 - **Setiap kali kamu menekan hotkey, screenshot (layar utama penuh atau area yang kamu pilih) dikirim ke penyedia AI yang kamu pilih** (bawaan: Google Gemini). Pertanyaan lanjutan memakai konteks screenshot yang sama. Jangan gunakan saat ada informasi sensitif di layar (kata sandi, data pribadi, dokumen rahasia).
-- **Screenshot tidak pernah disimpan ke penyimpanan.** Gambar layar hanya ada di memori selama diproses lalu dilepas; tidak ada file gambar sementara di disk. Yang tersimpan di `%APPDATA%\FloatingAI\` hanya `config.json`, `app.log`, dan **`history.jsonl`** (teks jawaban, tanpa gambar) — log dibatasi 200 KB × 2 berkas dan riwayat dirotasi 600 entri / 3 MB.
+- **Screenshot tidak pernah disimpan ke penyimpanan.** Gambar layar hanya ada di memori selama diproses lalu dilepas; tidak ada file gambar sementara di disk. Yang tersimpan di `%APPDATA%\FloatingAI\` hanya `config.json`, `app.log`, **`history.jsonl`** (teks jawaban, tanpa gambar), dan **`knowledge_index.json`** (indeks teks folder referensi) — log dibatasi 200 KB × 2 berkas dan riwayat dirotasi 600 entri / 3 MB.
+- **Proteksi privasi aktif** berjalan lokal: zona terlarang ditutup di memori sebelum screenshot dikirim, dan teks sensitif disensor lebih dulu. Indeks referensi dibuat **tanpa** memanggil AI; hanya potongan yang benar-benar relevan yang ikut dikirim saat kamu bertanya.
 - **Auto scan** memotret layar berulang kali selama sesi aktif (satu permintaan Gemini per pindai). Aktifkan hanya saat kamu memang ingin layar dibaca terus-menerus, dan hentikan dengan **Stop auto scan** atau `Esc`.
 - API key disimpan sebagai **teks biasa** di `%APPDATA%\FloatingAI\config.json`. Jangan membagikan file itu, dan jangan menulis API key langsung di kode.
 - Fitur **Tulis ulang** mengirim teks yang kamu masukkan ke Gemini.
