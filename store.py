@@ -13,6 +13,7 @@ Modul ini tidak bergantung pada tkinter, jadi mudah diuji.
 
 import json
 import os
+import secret
 import threading
 import time
 from pathlib import Path
@@ -23,6 +24,99 @@ MAX_BYTES = 3 * 1024 * 1024       # atau maksimal 3 MB, mana yang lebih dulu
 ANSWER_PREVIEW = 400              # panjang cuplikan untuk daftar
 
 _lock = threading.Lock()
+
+# Enkripsi isi riwayat (pertanyaan & jawaban) memakai Windows DPAPI. Metadata (waktu, jenis,
+# token) tetap terbaca supaya daftar riwayat ringan; hanya teks yang disandikan.
+ENCRYPT = True
+LOCKED_TEXT = "[tidak bisa dibuka di akun Windows ini]"
+
+
+def set_encrypt(on: bool) -> bool:
+    """Aktifkan/matikan enkripsi riwayat. Mengembalikan status yang benar-benar dipakai."""
+    global ENCRYPT
+    ENCRYPT = bool(on) and secret.available()
+    return ENCRYPT
+
+
+def _encode(entry: dict) -> dict:
+    """Ubah entri teks menjadi bentuk tersandi (bila enkripsi aktif & tersedia)."""
+    if not ENCRYPT:
+        return entry
+    q, a = entry.get("question", ""), entry.get("answer", "")
+    if not q and not a:
+        return entry
+    qe, ae = secret.protect(q), secret.protect(a)
+    if not qe and not ae:
+        return entry                      # DPAPI menolak: simpan apa adanya, jangan hilangkan data
+    out = {k: v for k, v in entry.items() if k not in ("question", "answer")}
+    out["v"] = 2
+    out["q_enc"] = qe or ""
+    out["a_enc"] = ae or ""
+    return out
+
+
+def _decode(entry: dict) -> dict:
+    """Buka entri tersandi menjadi teks; entri lama (plaintext) dibiarkan apa adanya."""
+    if "q_enc" not in entry and "a_enc" not in entry:
+        return entry
+    out = dict(entry)
+    out["question"] = secret.unprotect(entry.get("q_enc") or "") or ""
+    out["answer"] = secret.unprotect(entry.get("a_enc") or "") or ""
+    if not out["question"] and not out["answer"]:
+        out["answer"] = LOCKED_TEXT
+        out["locked"] = True
+    return out
+
+
+def _read_raw(path=None) -> list:
+    """Baca entri apa adanya (tanpa didekripsi) - dipakai migrasi."""
+    out = []
+    try:
+        with open(_path(path), "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(e, dict):
+                    out.append(e)
+    except (FileNotFoundError, OSError):
+        pass
+    return out
+
+
+def migrate(path=None) -> int:
+    """Sandikan entri lama yang masih plaintext. Mengembalikan jumlah yang diubah."""
+    if not ENCRYPT or not secret.available():
+        return 0
+    with _lock:
+        raw = _read_raw(path)
+        diubah = 0
+        baru = []
+        for e in raw:
+            if "q_enc" in e or "a_enc" in e:
+                baru.append(e)
+                continue
+            enc = _encode(e)
+            if enc is not e:
+                diubah += 1
+            baru.append(enc)
+        if diubah:
+            _write_raw(baru, path)
+        return diubah
+
+
+def _write_raw(entries, path=None) -> None:
+    p = _path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        for e in entries[-MAX_ENTRIES:]:
+            f.write(json.dumps(e, ensure_ascii=False) + chr(10))
+    os.replace(tmp, p)
 
 
 def default_path() -> Path:
@@ -47,8 +141,10 @@ def _read(path=None) -> list:
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(e, dict) and (e.get("answer") or e.get("question")):
-                    out.append(e)
+                if isinstance(e, dict):
+                    e = _decode(e)
+                    if e.get("answer") or e.get("question") or e.get("locked"):
+                        out.append(e)
     except FileNotFoundError:
         pass
     except OSError:
@@ -62,7 +158,7 @@ def _write(entries, path=None) -> None:
     tmp = p.with_suffix(".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         for e in entries[-MAX_ENTRIES:]:
-            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+            f.write(json.dumps(_encode(e), ensure_ascii=False) + "\n")
     os.replace(tmp, p)
 
 
@@ -85,7 +181,7 @@ def add(kind: str, question: str = "", answer: str = "", mode: str = "",
         try:
             p.parent.mkdir(parents=True, exist_ok=True)
             with open(p, "a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                f.write(json.dumps(_encode(entry), ensure_ascii=False) + "\n")
         except OSError:
             return entry
         # rotasi: jaga ukuran & jumlah entri tetap wajar

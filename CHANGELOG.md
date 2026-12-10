@@ -5,6 +5,20 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.23.0] - 2026-12-11
+### Ditambahkan - riwayat terenkripsi
+- **Isi riwayat jawaban disandikan** memakai Windows DPAPI (`history.jsonl`): pertanyaan dan jawaban
+  tidak lagi tersimpan sebagai teks biasa, jadi menyalin berkas ke komputer/akun lain tidak
+  membocorkan isinya. Waktu, jenis, dan jumlah token tetap terbaca agar daftar riwayat tetap ringan.
+- **Migrasi otomatis:** entri lama (plaintext) disandikan sekali saat program dibuka. Bila DPAPI
+  tidak tersedia, program menyimpan seperti sebelumnya - tidak ada data yang hilang.
+- **Bisa dimatikan** di Pengaturan - Privasi ("Enkripsi riwayat jawaban"). Entri yang tidak bisa
+  dibuka (mis. setelah pindah akun Windows) ditandai jelas, bukan tampil kosong.
+### Catatan
+- Test baru `tests/test_store_encrypt.py` (6 test). Total **170 test** lulus.
+- Belum termasuk: enkripsi transkrip rapat (.txt) - menyusul.
+
+
 ## [3.22.1] - 2026-12-11
 ### Diperbaiki
 - **Scan layar di multi-monitor.** Potret hanya diambil dari monitor utama, sedangkan kotak jendela

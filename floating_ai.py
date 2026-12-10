@@ -58,7 +58,7 @@ from winutil import (apply_window_glass, enable_dpi_awareness, pretty_hotkey,
                      set_no_capture, trim_memory)
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.22.1"
+__version__ = "3.23.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -118,6 +118,7 @@ DEFAULTS = {
     "quota_used_today": 0,
     "quota_date": "",
     "save_history": True,
+    "history_encrypt": True,
     "privacy_mask_zones": [],
     "privacy_mask_enabled": True,
     "privacy_mask_style": "solid",
@@ -3615,6 +3616,8 @@ class SettingsWindow:
         self._section("PROTEKSI PRIVASI")
         self.v_redact = tk.BooleanVar(value=bool(cfg["privacy_redact_text"]))
         self._check("Sensor otomatis teks sensitif (email, token, API key) sebelum kirim", self.v_redact)
+        self.v_hist_enc = tk.BooleanVar(value=bool(cfg["history_encrypt"]))
+        self._check("Enkripsi riwayat jawaban (Windows DPAPI)", self.v_hist_enc)
         self.v_mask = tk.BooleanVar(value=bool(cfg["privacy_mask_enabled"]))
         self._check("Tutup zona terlarang pada screenshot", self.v_mask)
         zrow = tk.Frame(self.frm, bg=BG)
@@ -3960,6 +3963,8 @@ class SettingsWindow:
             return
         cfg["auto_copy"] = bool(self.v_copy.get())
         cfg["capture_window"] = bool(self.v_capture.get())
+        cfg["history_encrypt"] = bool(self.v_hist_enc.get())
+        store.set_encrypt(cfg["history_encrypt"])
         cfg["meeting_keywords"] = (self.v_meet_kw.get().strip()
                                    or meeting.keywords_text(meeting.DEFAULT_KEYWORDS))
         cfg["meeting_folder"] = self.v_meet_dir.get().strip()
@@ -4037,6 +4042,15 @@ class App:
         self.update_busy = False
         self._update_sha = None
         self._quota_save_job = None
+        # Riwayat: isi (pertanyaan/jawaban) disandikan memakai DPAPI bila tersedia.
+        store.set_encrypt(bool(self.cfg["history_encrypt"]))
+        if self.cfg["history_encrypt"]:
+            try:
+                berubah = store.migrate()
+                if berubah:
+                    log.info("Riwayat: %d entri lama disandikan", berubah)
+            except Exception:  # noqa: BLE001
+                log.exception("Migrasi enkripsi riwayat gagal")
         self.conv_busy = False
         self.rw_busy = False
         self.quitting = False
