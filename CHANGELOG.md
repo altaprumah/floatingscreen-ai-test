@@ -5,8 +5,26 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.19.0] - 2026-12-10
+### Ditambahkan - mode widget tepi layar (dock)
+- **Seret jendela ke tepi layar mana pun** (kiri, kanan, atas, bawah) lalu lepas: jendela otomatis
+  **menempel** dengan animasi "menyedot" (ease-out, 8 langkah, ~24 ms per langkah). Lepas jauh dari
+  tepi = tetap jadi jendela melayang biasa.
+- **Menggulung jadi sliver 12 px saat kursor menjauh**, dan **terbuka lagi** saat kursor mendekat.
+  Ada jeda agar tidak gelisah: buka setelah kursor berhenti 0,3 dtk di pegangan, gulung 0,7 dtk
+  setelah kursor pergi.
+- **Tidak menggulung** saat pengguna sedang mengetik, AI sedang menjawab, atau rapat sedang direkam.
+- **Sembunyi paksa** (tanpa sliver, tanpa reaksi kursor) lewat menu tray **Sembunyikan total**;
+  pulihkan dengan **Tampilkan widget tepi** atau hotkey tampil/sembunyi yang sudah ada.
+- **Menghormati taskbar**: area kerja dibaca lewat `SPI_GETWORKAREA`, jadi widget tidak menutupi
+  taskbar dan tidak keluar layar. Posisi juga dijepit agar selalu bisa diambil lagi.
+- Pengaturan - Tampilan: **Gulung otomatis saat kursor menjauh** (bisa dimatikan).
+### Catatan
+- Hanya posisi jendela yang dianimasikan (bukan transparansi), sehingga tetap ringan di tkinter.
+- Logika geometri dipisah ke `dock.py` tanpa tkinter supaya bisa dites: `tests/test_dock.py`
+  (16 test) + `tests/test_dock_ui.py` (3 test regresi) - total kini **148 test**.
 ## [3.18.1] - 2026-12-10
-### Diperbaiki — fitur rapat tidak lagi mengganggu layar
+### Diperbaiki â€” fitur rapat tidak lagi mengganggu layar
 - **Jendela kecil tidak lagi muncul sendiri** setiap kali layar dipotret. Sebelumnya setiap
   potret memaksa jendela Floating AI tampil di atas rapat; sekarang panel hanya diperbarui bila
   memang sedang terbuka.
@@ -15,12 +33,12 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 - **Visibilitas dipulihkan dengan benar:** bila jendela sedang tersembunyi, potret tidak
   memunculkannya; bila sedang terbuka, jendela dikembalikan setelah potret selesai.
 - Saat rangkuman selesai dalam keadaan jendela tersembunyi, muncul **notifikasi tray**
-  "Catatan rapat tersimpan." — sebelumnya tidak ada kabar sama sekali.
+  "Catatan rapat tersimpan." â€” sebelumnya tidak ada kabar sama sekali.
 ### Catatan
 - Semua unit test tetap lulus (**129 test**).
 
 ## [3.18.0] - 2026-12-10
-### Ditambahkan — Rapat (Google Meet / Zoom) menjadi catatan
+### Ditambahkan â€” Rapat (Google Meet / Zoom) menjadi catatan
 - **Tab baru "Rapat".** Selama jendela Meet/Zoom/Teams terdeteksi, layar dipotret berkala dan AI
   mengambil **hanya teks rapat** yang terlihat (caption/subtitle/slide). Baris yang sama tidak
   disimpan dua kali, jadi transkrip tidak berulang.
@@ -29,21 +47,21 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
   `## Poin Penting`, `## Keputusan`, `## Tugas / Tindak Lanjut`, `## Pertanyaan Terbuka`.
 - Catatan disimpan sebagai **.md** + transkrip **.txt** di `Documents\FloatingAI\Rapat` (bisa
   diganti), lengkap dengan tombol **Buka folder** dan **Salin**.
-- Bisa **mulai otomatis** (Pengaturan → Scan → Rapat) dengan jeda potret, kata kunci jendela, dan
+- Bisa **mulai otomatis** (Pengaturan â†’ Scan â†’ Rapat) dengan jeda potret, kata kunci jendela, dan
   folder yang bisa diatur. Tersedia juga di menu tray: **Rekam rapat (Meet/Zoom)**.
 - Gambar rapat tetap **di memori** (tidak ditulis ke disk) dan **zona privasi** ikut diterapkan.
-### Ditambahkan — Video menjadi teks
-- **Video → Markdown / Teks / Word** di tab Konversi (mp4, mkv, mov, webm, avi, … juga mp3/m4a).
+### Ditambahkan â€” Video menjadi teks
+- **Video â†’ Markdown / Teks / Word** di tab Konversi (mp4, mkv, mov, webm, avi, â€¦ juga mp3/m4a).
   Suara diambil dengan ffmpeg (mono 16 kHz), lalu AI membuat **transkrip + ringkasan**.
 - Video tanpa suara (mis. rekaman presentasi) diproses dari **12 contoh gambar** yang tersebar.
-- Tanpa ffmpeg/ffprobe, pesan menyebutkan cara memasangnya — tidak ada kegagalan diam-diam.
-### Diubah — PDF → Word
+- Tanpa ffmpeg/ffprobe, pesan menyebutkan cara memasangnya â€” tidak ada kegagalan diam-diam.
+### Diubah â€” PDF â†’ Word
 - **Halaman hasil scan kini ikut**: halaman tanpa teks ditempel sebagai gambar, sehingga dokumen
   tetap terbaca. Halaman berteks tetap dirapikan menjadi paragraf dan daftar butir.
-### Diubah — model bawaan
+### Diubah â€” model bawaan
 - Model bawaan menjadi **`gemini-3.5-flash-lite`** (paling ringan & cepat, berpikir MINIMAL).
   Kolom **Model** tetap boleh diisi manual bila ingin model lain.
-### Diperbaiki — keamanan (rincian di `SECURITY.md`)
+### Diperbaiki â€” keamanan (rincian di `SECURITY.md`)
 - **API key tidak lagi disimpan sebagai teks biasa**: disandikan **Windows DPAPI**. Kunci lama
   dimigrasi otomatis saat config disimpan; bila dibuka di akun Windows lain, isi ulang di Pengaturan.
 - **Pembaruan otomatis** hanya menerima **HTTPS**, mencocokkan **ukuran** file rilis, dan
@@ -54,43 +72,43 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 - Fitur video/rapat membutuhkan **ffmpeg + ffprobe** (mis. `winget install Gyan.FFmpeg`) dan
   API key. Setiap potret/transkripsi memakai kuota, jadi atur jeda potret sesuai kebutuhan.
 - Unit test baru: `test_av.py`, `test_meeting.py`, `test_converters_tools.py`,
-  `test_secret_and_update.py` — total kini **129 test**.
+  `test_secret_and_update.py` â€” total kini **129 test**.
 
 ## [3.17.1] - 2026-12-10
-### Diubah — satu model, tanpa pilihan mode
-- **Pilihan Mode AI (Cepat / Seimbang / Teliti) dihapus.** Semua fitur — Tanya, Chat, auto scan,
-  Tulis ulang, Konversi, Catat — kini memakai satu model: **Gemini Flash 3.6**
+### Diubah â€” satu model, tanpa pilihan mode
+- **Pilihan Mode AI (Cepat / Seimbang / Teliti) dihapus.** Semua fitur â€” Tanya, Chat, auto scan,
+  Tulis ulang, Konversi, Catat â€” kini memakai satu model: **Gemini Flash 3.6**
   (`gemini-3.6-flash`) dengan berpikir seringkas mungkin (`MINIMAL`), kombinasi tercepat dan
   paling hemat token yang terukur (0,9 dtk, 0 token "berpikir"). Tidak ada lagi setelan model
   yang bisa saling bertentangan.
-- **Pengaturan → AI & Model jadi lebih sederhana:** API key, kolom **Model** (boleh kosong =
+- **Pengaturan â†’ AI & Model jadi lebih sederhana:** API key, kolom **Model** (boleh kosong =
   kembali ke bawaan), satu baris keterangan model, dan sakelar permintaan cadangan.
 - **`python floating_ai.py --bench`** mencetak model + tingkat berpikir (tanpa kolom mode).
 ### Catatan
 - **Config lama dirapikan otomatis:** kunci `ai_mode` diabaikan, dan model bawaan versi
   sebelumnya dikosongkan supaya `gemini-3.6-flash` yang dipakai. Model yang Anda tulis sendiri
   tetap dihormati; kosongkan kolom **Model** bila ingin kembali ke bawaan.
-- Unit test disesuaikan (uji pilihan mode diganti uji model tunggal) — total **100 test**, lulus.
+- Unit test disesuaikan (uji pilihan mode diganti uji model tunggal) â€” total **100 test**, lulus.
 - Semua perbaikan performa 3.17.0 (pool koneksi, batas waktu berlapis, permintaan cadangan,
   status hidup di tab Chat, pemangkasan riwayat) tetap berlaku.
 
 ## [3.17.0] - 2026-12-10
-### Diperbaiki — jawaban terasa sangat lama / seperti menggantung
+### Diperbaiki â€” jawaban terasa sangat lama / seperti menggantung
 - **Penyebab utamanya bukan model, melainkan antrean di dalam program.** Dulu satu koneksi dan
   satu kunci dipakai bersama semua fitur, dan kunci itu **dipegang selama jawaban dibaca**.
   Akibatnya Chat bisa menunggu di belakang auto scan / Tanya / Tulis ulang: permintaan 3 detik
   menjadi 40 detik. Kini ada pool koneksi dan kunci hanya dipakai saat mengambil/mengembalikan
   koneksi, jadi fitur tidak lagi saling memblokir.
 - **Batas waktu berlapis:** buka koneksi 5 dtk, byte pertama 15 dtk, jeda antar potongan 30 dtk,
-  total 90 dtk. Server yang diam kini gagal cepat dengan pesan jelas — bukan diam sampai 1,5 menit.
+  total 90 dtk. Server yang diam kini gagal cepat dengan pesan jelas â€” bukan diam sampai 1,5 menit.
 - **Koneksi basi dideteksi sebelum dipakai** (diam lebih dari 45 dtk atau sudah ditutup server),
   sehingga tidak ada lagi permintaan yang hilang ke soket yang sudah mati.
 - **Permintaan cadangan (hedging).** Bila byte pertama belum tiba dalam 4 dtk, salinan permintaan
-  dikirim lewat koneksi kedua dan yang lebih dulu menjawab yang dipakai — ini menetralkan macet
-  intermiten yang sempat terukur 40–60 dtk. Bisa dimatikan di Pengaturan → **AI & Model**
+  dikirim lewat koneksi kedua dan yang lebih dulu menjawab yang dipakai â€” ini menetralkan macet
+  intermiten yang sempat terukur 40â€“60 dtk. Bisa dimatikan di Pengaturan â†’ **AI & Model**
   (memakai kuota ekstra pada permintaan yang lambat).
 - **Status tidak lagi diam.** Tab Chat menampilkan fase + penghitung waktu berjalan
-  (`Menghubungi Gemini… · 2,4 dtk` → `Menunggu jawaban…` → `Menulis jawaban…`), jadi menunggu
+  (`Menghubungi Geminiâ€¦ Â· 2,4 dtk` â†’ `Menunggu jawabanâ€¦` â†’ `Menulis jawabanâ€¦`), jadi menunggu
   tidak terasa seperti hang. Tombol **Stop** tetap tersedia.
 - **Riwayat chat tidak lagi mengirim ulang semua gambar.** Hanya 2 gambar terakhir yang ikut;
   sisanya diganti keterangan `[gambar sebelumnya]`, dan panjang riwayat dibatasi.
@@ -100,14 +118,14 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
   ditutup karena klien disimpan di cache).
 - **SSE kosong tidak lagi memicu permintaan kedua secara diam-diam**; alasannya dilaporkan.
 ### Ditambahkan
-- **Mode AI: Cepat / Seimbang / Teliti** di Pengaturan → AI & Model. **Cepat** memakai
+- **Mode AI: Cepat / Seimbang / Teliti** di Pengaturan â†’ AI & Model. **Cepat** memakai
   `gemini-3.6-flash-lite` + berpikir MINIMAL; **Seimbang** (bawaan) `gemini-3.6-flash` + MINIMAL;
   **Teliti** `gemini-3.6-flash` + LOW untuk soal yang butuh analisis. Kolom Model tetap bisa diisi
   sendiri (kosong = ikut mode).
 - **Catatan latency di `app.log`** untuk setiap permintaan: `connect`, `ttfb`, potongan pertama,
   total, serta jumlah token prompt/jawaban/berpikir.
 - **`python floating_ai.py --bench [n]`**: 8 permintaan mini yang mencetak ttfb, median, terlama,
-  dan token berpikir — alat ukur untuk membandingkan versi tanpa menebak.
+  dan token berpikir â€” alat ukur untuk membandingkan versi tanpa menebak.
 - **Pesan kuota harian yang jelas.** Free tier Google dibatasi beberapa permintaan **per hari**;
   kini pesan menyebut sisa waktu tunggu, bukan sekadar "tunggu sebentar".
 ### Diubah
@@ -119,31 +137,31 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
   model pilihan sendiri tidak diubah.
 ### Catatan
 - Unit test baru: `tests/test_ai_transport.py`, `tests/test_ai_thinking.py`,
-  `tests/test_chat_history.py` — total kini **101 test**.
+  `tests/test_chat_history.py` â€” total kini **101 test**.
 - Kuota free tier Google untuk `gemini-3.6-flash` hanya **20 permintaan/hari**. Untuk pemakaian
   harian, aktifkan billing di AI Studio atau pakai mode **Cepat** (model lite punya kuota sendiri).
 
 ## [3.16.0] - 2026-12-09
-### Diperbaiki — API key ditolak (400 INVALID_ARGUMENT)
-- **"API key dikenali ✓, tetapi pemanggilan model ditolak" sudah tidak muncul lagi.** Penyebabnya
+### Diperbaiki â€” API key ditolak (400 INVALID_ARGUMENT)
+- **"API key dikenali âœ“, tetapi pemanggilan model ditolak" sudah tidak muncul lagi.** Penyebabnya
   program mengirim `thinkingConfig.thinkingBudget = 0`, setelan yang **tidak didukung** model Gemini 3
-  ke atas (hanya menerima `thinkingLevel`) sehingga server membalas `400 INVALID_ARGUMENT` — bukan
+  ke atas (hanya menerima `thinkingLevel`) sehingga server membalas `400 INVALID_ARGUMENT` â€” bukan
   karena API key-nya salah. Kini yang dikirim adalah `thinkingConfig.thinkingLevel`:
   `MINIMAL` untuk model `*-lite`, `LOW` untuk model lain.
 - **Cadangan otomatis.** Bila server tetap menolak setelan berpikir itu, permintaan diulang **sekali**
   tanpa setelan tersebut, jadi scan, chat, dan tes koneksi tetap berjalan apa pun model yang dipakai.
 - **Pesan error 400 lebih jelas:** menyarankan mengosongkan kolom **Model** di Pengaturan lalu klik
   **Tes koneksi** (program otomatis memakai model bawaan).
-### Diubah — satu tingkat saja (Standar)
+### Diubah â€” satu tingkat saja (Standar)
 - **Pilihan tingkat Hemat / Standar / Tinggi dihapus.** Sekarang hanya satu tingkat: **Standar**
   (`gemini-3.6-flash`), sehingga tidak ada lagi kombinasi tingkat + model yang ditolak server.
-  Pengaturan → **AI & Model** kini berisi API key, satu baris keterangan model, dan kolom **Model**.
-- **Config lama dirapikan otomatis** saat program dibuka: `tier` `hemat`/`tinggi` → `standar`, dan
-  model bawaan lama (`gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.5-pro`) →
+  Pengaturan â†’ **AI & Model** kini berisi API key, satu baris keterangan model, dan kolom **Model**.
+- **Config lama dirapikan otomatis** saat program dibuka: `tier` `hemat`/`tinggi` â†’ `standar`, dan
+  model bawaan lama (`gemini-3.5-flash-lite`, `gemini-3.5-flash`, `gemini-3.5-pro`) â†’
   `gemini-3.6-flash`. Model yang Anda tulis sendiri **tidak** diubah; kosongkan kolomnya bila ingin
   kembali ke bawaan.
 - **Panduan (onboarding) dan Tes koneksi** memakai tingkat Standar yang sama.
-### Performa — jawaban scan lebih cepat
+### Performa â€” jawaban scan lebih cepat
 - **Gemini tidak lagi "berpikir panjang" lebih dulu.** Bawaan model flash adalah `MEDIUM`; kini
   diturunkan ke `MINIMAL`/`LOW`, sehingga jawaban mulai mengalir jauh lebih cepat.
 - **Model `gemini-3.5-flash` sudah deprecated** (otomatis dialihkan Google ke `gemini-3.6-flash`), jadi
@@ -151,27 +169,27 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 - **Tes koneksi lebih ringan:** daftar model tidak lagi dibaca dua kali.
 ### Catatan
 - Unit test baru `tests/test_ai_client.py` (12 test: satu tingkat, `thinkingLevel`, cadangan saat 400,
-  dan migrasi config) — total kini **76 test**.
-- Setelah memperbarui, buka Pengaturan → **AI & Model** lalu klik **Tes koneksi** sekali untuk
+  dan migrasi config) â€” total kini **76 test**.
+- Setelah memperbarui, buka Pengaturan â†’ **AI & Model** lalu klik **Tes koneksi** sekali untuk
   memastikan koneksi sehat.
 
 ## [3.15.0] - 2026-12-09
-### Diubah — tampilan baru "Obsidian Glass"
+### Diubah â€” tampilan baru "Obsidian Glass"
 - **Tema bawaan berganti** dari Matte Indigo menjadi **Obsidian Glass**: hitam kebiruan lebih pekat dengan aksen indigo-periwinkle yang lebih lembut. Semua tema tetap lulus uji kontras WCAG (dijaga oleh unit test baru).
-- **Efek kaca (glass/acrylic) di jendela:** sudut membulat, title bar gelap, dan latar semi-transparan di Windows 11; di Windows 10 otomatis memakai *blur-behind* sebagai gantinya. Bisa dimatikan lewat Pengaturan → Tampilan → **Efek kaca**.
-- Jendela sedikit lebih transparan (alpha bawaan 0,94 → 0,90) agar tidak menutupi materi di belakangnya.
-- **Pengaturan kini bertab** — **AI & Model**, **Hotkey**, **Scan**, **Privasi & Ref**, **Tampilan** — jadi tidak lagi berupa satu daftar panjang yang harus digulir.
+- **Efek kaca (glass/acrylic) di jendela:** sudut membulat, title bar gelap, dan latar semi-transparan di Windows 11; di Windows 10 otomatis memakai *blur-behind* sebagai gantinya. Bisa dimatikan lewat Pengaturan â†’ Tampilan â†’ **Efek kaca**.
+- Jendela sedikit lebih transparan (alpha bawaan 0,94 â†’ 0,90) agar tidak menutupi materi di belakangnya.
+- **Pengaturan kini bertab** â€” **AI & Model**, **Hotkey**, **Scan**, **Privasi & Ref**, **Tampilan** â€” jadi tidak lagi berupa satu daftar panjang yang harus digulir.
 - **Tombol bergaris tepi** dan **sakelar toggle modern** menggantikan checkbox abu-abu bawaan Windows; daftar pilihan (dropdown) tampil dengan sudut membulat + mode gelap.
 - **Tooltip** pada tombol dan footer (penjelasan token, status privasi, fungsi tiap tombol) supaya fitur mudah ditemukan tanpa menebak.
 ### Ditambahkan
 - **Tombol Stop untuk menghentikan jawaban AI.** Selama jawaban mengalir (tab **Tanya** maupun **Chat**) tombol **Stop** muncul dan langsung memutus permintaan, sehingga tidak perlu menunggu jawaban selesai bila salah tekan atau kuota ingin dihemat.
-- **Jawaban tampil lebih rapi (Markdown):** tebal, kode inline, blok kode, dan daftar kini dirender dengan benar di area jawaban — bukan lagi tanda `**` dan `-` mentah.
+- **Jawaban tampil lebih rapi (Markdown):** tebal, kode inline, blok kode, dan daftar kini dirender dengan benar di area jawaban â€” bukan lagi tanda `**` dan `-` mentah.
 - **Chat: lampirkan potongan layar** langsung dari jendela (tombol **Area**), tanpa menyimpan gambar ke disk.
 - **Chat: tempel gambar dari clipboard** dengan `Ctrl+V`.
-- **Chat: hapus lampiran satu per satu** (klik × pada nama file) sebelum dikirim.
+- **Chat: hapus lampiran satu per satu** (klik Ã— pada nama file) sebelum dikirim.
 - **Chat: Simpan transkrip** percakapan sebagai file `.md`.
 - **Riwayat: hapus satu entri** (bukan hanya "hapus semua"), sehingga entri yang salah atau sensitif bisa dibuang tanpa kehilangan seluruh riwayat.
-- **Unit test baru** `tests/test_ui_and_store.py` (kontras semua tema, tema bawaan gelap, hapus satu entri riwayat) — total kini **64 test**.
+- **Unit test baru** `tests/test_ui_and_store.py` (kontras semua tema, tema bawaan gelap, hapus satu entri riwayat) â€” total kini **64 test**.
 ### Catatan
 - Efek kaca hanya tersedia di Windows; di sistem lain jendela tetap tampil normal.
 - Semua fitur versi sebelumnya (streaming, riwayat, Catat, privasi, Smart Context, referensi lokal) tetap berjalan seperti biasa.
@@ -179,14 +197,14 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 ## [3.14.0] - 2026-12-09
 ### Ditambahkan
 - **Proteksi Privasi Aktif** (`privacy.py`, tanpa tkinter):
-  - **Zona terlarang pada screenshot.** Tandai area yang selalu ditutup (mis. kolom NIK di KTP, chat pribadi, daftar nilai) memakai **Pilih zona terlarang…** di Pengaturan → Privasi. Koordinat disimpan ternormalisasi (0–1) sehingga tetap presisi saat DPI/resolusi berubah. Gaya: kotak hitam, piksel kasar, atau kabur — semuanya di memori, gambar asli tidak diubah.
-  - **Sensor teks sensitif lokal.** Sebelum dikirim, email, API key/token (`AIza…`, `sk-…`, `ghp_…`, `Bearer …`, JWT), nomor telepon Indonesia/internasional, NIK/nomor kartu (13–16 digit), dan nilai setelah `password:`/`token=` diganti placeholder konsisten (`[EMAIL_1]`, `[TOKEN_1]`, …). Angka biasa (tahun, harga, hasil hitungan) **tidak** ikut tersensor.
+  - **Zona terlarang pada screenshot.** Tandai area yang selalu ditutup (mis. kolom NIK di KTP, chat pribadi, daftar nilai) memakai **Pilih zona terlarangâ€¦** di Pengaturan â†’ Privasi. Koordinat disimpan ternormalisasi (0â€“1) sehingga tetap presisi saat DPI/resolusi berubah. Gaya: kotak hitam, piksel kasar, atau kabur â€” semuanya di memori, gambar asli tidak diubah.
+  - **Sensor teks sensitif lokal.** Sebelum dikirim, email, API key/token (`AIzaâ€¦`, `sk-â€¦`, `ghp_â€¦`, `Bearer â€¦`, JWT), nomor telepon Indonesia/internasional, NIK/nomor kartu (13â€“16 digit), dan nilai setelah `password:`/`token=` diganti placeholder konsisten (`[EMAIL_1]`, `[TOKEN_1]`, â€¦). Angka biasa (tahun, harga, hasil hitungan) **tidak** ikut tersensor.
   - **Pemulihan placeholder.** Hasil Tulis ulang dan Chat dikembalikan ke nilai asli secara lokal, jadi hasilnya tetap utuh bagi pengguna sementara data sensitif tidak pernah sampai ke server.
-  - Indikator **`Privasi ✓`** di footer (beserta jumlah zona & status sensor), dan pesan `N data sensitif disamarkan` saat terjadi.
+  - Indikator **`Privasi âœ“`** di footer (beserta jumlah zona & status sensor), dan pesan `N data sensitif disamarkan` saat terjadi.
 - **Smart Context (deteksi aplikasi aktif)** (`context_detect.py`, hanya `ctypes`): mengenali jendela aktif lewat Win32 (`GetForegroundWindow` + `QueryFullProcessImageNameW`) lalu mengklasifikasikannya menjadi **Kode / Spreadsheet / Dokumen / Pesan / Video / Umum**. Prompt otomatis menyesuaikan: perbaikan kode siap salin, rumus Excel siap tempel, draf balasan sopan, atau rangkuman materi. Deteksi dijalankan **paling awal** di `start_ask()` agar yang terbaca benar-benar aplikasi pengguna, dan jendela Floating AI sendiri diabaikan. Konteks juga masuk ke kunci cache jawaban.
-- **Badge konteks** di status (`Konteks: Kode · Selesai · 1.8 dtk`) dan tombol **Ekstrak** di baris alat jawaban untuk menyalin hanya blok kode/rumus tanpa kalimat penjelasan.
+- **Badge konteks** di status (`Konteks: Kode Â· Selesai Â· 1.8 dtk`) dan tombol **Ekstrak** di baris alat jawaban untuk menyalin hanya blok kode/rumus tanpa kalimat penjelasan.
 - **Referensi Folder Lokal (basis pengetahuan pribadi)** (`knowledge.py`, tanpa dependensi baru): pilih satu folder materi; isinya dibaca lewat parser yang sudah ada (`converters.convert_local`, **tanpa memanggil AI**), dipecah menjadi potongan ~1.000 karakter dengan penanda bagian (`## Halaman N` / `## Slide N`), dan disimpan di `%APPDATA%\FloatingAI\knowledge_index.json`. Pencarian memakai **BM25 murni Python** + bonus kecocokan frasa dengan stopword ID/EN. Indeks diperbarui **inkremental** (hanya file baru/berubah, entri file yang dihapus ikut dibuang). Hasil dipakai di **Tab Chat** (dengan `Referensi: nama-file.pdf` di akhir jawaban) dan **Scan layar** (toggle cepat **Pakai referensi lokal**), dengan batas aman jumlah file/potongan agar RAM tetap ringan.
-- Bagian **Privasi**, **Smart Context**, dan **Referensi Lokal** di Pengaturan, lengkap dengan status zona, progres pengindeksan (`Mengindeks 12/40 · file.pdf`), dan ringkasan indeks (`24 file · 310 bagian terindeks`).
+- Bagian **Privasi**, **Smart Context**, dan **Referensi Lokal** di Pengaturan, lengkap dengan status zona, progres pengindeksan (`Mengindeks 12/40 Â· file.pdf`), dan ringkasan indeks (`24 file Â· 310 bagian terindeks`).
 - **Unit test** di `tests/` (61 test, `unittest` bawaan): `test_privacy.py`, `test_context_detect.py`, `test_knowledge.py`.
 ### Catatan
 - Semua fitur baru berjalan **lokal** dan bisa dimatikan satu per satu di Pengaturan.
@@ -196,9 +214,9 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 ## [3.13.0] - 2026-12-09
 ### Ditambahkan
 - **Jawaban muncul bertahap (streaming).** Tab **Tanya** dan **Chat** kini menampilkan jawaban kata-per-kata begitu Gemini mulai menjawab, jadi tidak ada lagi layar kosong yang menunggu. Kalau server tidak mendukung streaming, program otomatis kembali ke cara biasa.
-- **Riwayat jawaban tersimpan.** Semua jawaban (scan layar, scan area, chat, tulis ulang) otomatis dicatat ke `%APPDATA%\FloatingAI\history.jsonl` sehingga bisa dibuka lagi setelah program ditutup. Tombol jam di header (atau menu tray **Riwayat jawaban…**) membuka daftar dengan **pencarian**, pratinjau, **Salin**, **Simpan .md…**, dan **Hapus semua**. Hanya teks yang disimpan — **gambar layar tidak pernah disimpan**. Bisa dimatikan di Pengaturan.
+- **Riwayat jawaban tersimpan.** Semua jawaban (scan layar, scan area, chat, tulis ulang) otomatis dicatat ke `%APPDATA%\FloatingAI\history.jsonl` sehingga bisa dibuka lagi setelah program ditutup. Tombol jam di header (atau menu tray **Riwayat jawabanâ€¦**) membuka daftar dengan **pencarian**, pratinjau, **Salin**, **Simpan .mdâ€¦**, dan **Hapus semua**. Hanya teks yang disimpan â€” **gambar layar tidak pernah disimpan**. Bisa dimatikan di Pengaturan.
 - **Tombol "Catat" (ringkasan belajar).** Dari satu entri riwayat, Gemini menyusun catatan belajar rapi (poin kunci, istilah penting, "Ingat") dan langsung menyimpannya sebagai `.md` di `Documents\FloatingAI`.
-### Diubah — performa
+### Diubah â€” performa
 - **Scan lebih cepat & tidak berkedip.** Jendela program kini dikecualikan dari tangkapan layar (Windows 10 2004+), jadi tidak perlu disembunyikan dan tidak perlu menunggu animasi sebelum memotret. Bila sistem tidak mendukung, cara lama tetap dipakai otomatis.
 - Riwayat chat dibatasi 12 giliran dan berkas riwayat dirotasi (600 entri / 3 MB) agar pemakaian RAM dan disk tetap kecil.
 ### Catatan
@@ -206,64 +224,64 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [3.12.1] - 2026-12-09
 ### Diubah
-- **Kembali ke Google Gemini saja.** Fitur "deteksi otomatis penyedia" (v3.11.0) dihapus karena banyak cacat: penyedia bisa salah tebak, `base_url` lama tertinggal, dan model tidak cocok dengan endpoint. Pengaturan → **Koneksi Gemini** sekarang hanya berisi API key, tingkat biaya, dan model — sederhana dan tidak bisa salah.
+- **Kembali ke Google Gemini saja.** Fitur "deteksi otomatis penyedia" (v3.11.0) dihapus karena banyak cacat: penyedia bisa salah tebak, `base_url` lama tertinggal, dan model tidak cocok dengan endpoint. Pengaturan â†’ **Koneksi Gemini** sekarang hanya berisi API key, tingkat biaya, dan model â€” sederhana dan tidak bisa salah.
 - **Model mengikuti Gemini 3.5:** Hemat `gemini-3.5-flash-lite`, Standar `gemini-3.5-flash`, Tinggi `gemini-3.5-pro`.
 ### Ditambahkan
 - **Tab Chat (kirim file), terpisah dari scan layar.** Ketik pertanyaan dan lampirkan file: gambar, PDF, Word, PowerPoint, Excel, CSV, JSON, atau teks (maks 6 file sekali kirim, bisa seret & lepas). Percakapan bersambung (AI ingat pesan sebelumnya), Enter = kirim, Shift+Enter = baris baru, hotkey `Ctrl+Alt+T`, juga ada di menu tray. Isi dokumen dibaca di komputermu lalu dikirim sebagai teks; gambar & PDF dikirim apa adanya.
 ### Diperbaiki
-- **Konverter "Pakai AI" (PDF/gambar → Markdown) rusak sejak v3.11.0** karena modul `Part` hilang. Sekarang berfungsi lagi.
+- **Konverter "Pakai AI" (PDF/gambar â†’ Markdown) rusak sejak v3.11.0** karena modul `Part` hilang. Sekarang berfungsi lagi.
 
 ## [3.12.0] - 2026-12-09
 ### Diperbaiki
 - **Auto scan gagal "Tidak bisa terhubung ke penyedia AI".** Penyebabnya `base_url` yang tersimpan berisi endpoint bawaan penyedia lain, sehingga deteksi penyedia jadi salah (mis. key Gemini dipaksa lewat endpoint [OI]). Kini endpoint bawaan tidak lagi disimpan (`ai.normalize_base`), dan awalan API key diprioritaskan saat mendeteksi penyedia.
 - **Koneksi mati tidak lagi jadi error.** Koneksi HTTP kini dipakai ulang (keep-alive) dan otomatis dibuka ulang + dicoba lagi bila server menutupnya. Sebelumnya satu soket basi langsung memunculkan pesan "tidak bisa terhubung".
 - Pesan error koneksi kini menyebut langkah perbaikannya, bukan hanya "periksa internet dan base URL".
-### Diubah — performa
+### Diubah â€” performa
 - **Jawaban jauh lebih cepat.** Permintaan ke Gemini 2.5 Flash kini mengirim `thinkingConfig.thinkingBudget = 0`, sehingga model tidak "berpikir panjang" dulu (penyebab utama jawaban melambat dari ~3 detik menjadi ~10 detik). Model non-flash tidak dikirimi setelan itu agar tetap aman.
-- **Payload gambar turun ~76%** (1920×1080 kualitas 90 → 1280×720 kualitas 82). Waktu encode gambar turun dari ~52 ms ke ~5 ms, dan unggahan lebih cepat.
-- **Koneksi dipakai ulang** antar-permintaan: satu jabat tangan TLS tidak perlu diulang tiap scan (hemat 150–400 ms per panggilan). Klien AI juga di-cache, bukan dibuat ulang setiap scan.
-- **Pemantau auto scan jauh lebih ringan.** Sidik jari layar dihitung langsung dari buffer mentah (0,13 ms untuk layar 4K) tanpa membuat objek gambar tiap frame — sebelumnya membuat gambar 4K penuh ±6 MB setiap 0,35 detik, yang membuat CPU/RAM berat dan memperlambat scan manual.
+- **Payload gambar turun ~76%** (1920Ã—1080 kualitas 90 â†’ 1280Ã—720 kualitas 82). Waktu encode gambar turun dari ~52 ms ke ~5 ms, dan unggahan lebih cepat.
+- **Koneksi dipakai ulang** antar-permintaan: satu jabat tangan TLS tidak perlu diulang tiap scan (hemat 150â€“400 ms per panggilan). Klien AI juga di-cache, bukan dibuat ulang setiap scan.
+- **Pemantau auto scan jauh lebih ringan.** Sidik jari layar dihitung langsung dari buffer mentah (0,13 ms untuk layar 4K) tanpa membuat objek gambar tiap frame â€” sebelumnya membuat gambar 4K penuh Â±6 MB setiap 0,35 detik, yang membuat CPU/RAM berat dan memperlambat scan manual.
 - Batas panjang jawaban per tingkat (Hemat 800 / Standar 1400 / Tinggi 2400 token) agar jawaban tidak bertele-tele dan token lebih hemat.
-- Jeda kecil yang tidak perlu dikurangi (0,2 → 0,12 detik sebelum memotret).
+- Jeda kecil yang tidak perlu dikurangi (0,2 â†’ 0,12 detik sebelum memotret).
 ### Ditambahkan
-- **Cache jawaban layar.** Layar yang isinya sama persis tidak dikirim ulang ke AI — jawaban muncul seketika dan **0 token**. Berguna saat menggulir bolak-balik atau membuka halaman yang sama.
-- **Indikator mesin AI di footer jendela:** penyedia + model aktif + token, mis. `Gemini · 2.5-flash-lite · 1.2k token`.
+- **Cache jawaban layar.** Layar yang isinya sama persis tidak dikirim ulang ke AI â€” jawaban muncul seketika dan **0 token**. Berguna saat menggulir bolak-balik atau membuka halaman yang sama.
+- **Indikator mesin AI di footer jendela:** penyedia + model aktif + token, mis. `Gemini Â· 2.5-flash-lite Â· 1.2k token`.
 - Tingkat bawaan kini **Hemat** (model termurah/tercepat), dan nama model terisi otomatis bila dibiarkan kosong.
 
 ## [3.11.0] - 2026-12-09
 ### Ditambahkan
-- **Banyak penyedia AI, bukan hanya Gemini.** Penyedia dideteksi otomatis dari bentuk API key, atau dipilih manual di Pengaturan → **Koneksi AI**: Google Gemini, [OI], Anthropic Claude, OpenRouter, Groq, DeepSeek, Mistral, xAI Grok, **Ollama (lokal, tanpa API key)**, dan endpoint sendiri yang [OI]-compatible. Modul baru `ai.py` memakai satu antarmuka untuk semuanya.
+- **Banyak penyedia AI, bukan hanya Gemini.** Penyedia dideteksi otomatis dari bentuk API key, atau dipilih manual di Pengaturan â†’ **Koneksi AI**: Google Gemini, [OI], Anthropic Claude, OpenRouter, Groq, DeepSeek, Mistral, xAI Grok, **Ollama (lokal, tanpa API key)**, dan endpoint sendiri yang [OI]-compatible. Modul baru `ai.py` memakai satu antarmuka untuk semuanya.
 - **Tingkat biaya Hemat / Standar / Tinggi.** Setiap penyedia punya peta model sendiri, jadi satu klik cukup untuk berpindah dari model termurah ke model paling mampu. Nama model tetap bisa diubah manual.
 - **Penghitung token.** Jumlah token tampil di footer jendela (sesi ini + total) dan di Pengaturan, lengkap dengan tombol **Reset**. Setelah tiap jawaban, status juga menyebut token yang dipakai.
-- **Auto scan realtime.** Mode baru: layar dipantau terus-menerus, dan begitu isinya berubah (soal baru muncul) jawaban langsung dibuat — tanpa menunggu gulir dan tanpa menekan apa pun. Bisa dipilih **Realtime** atau **Saat menggulir** di Pengaturan.
+- **Auto scan realtime.** Mode baru: layar dipantau terus-menerus, dan begitu isinya berubah (soal baru muncul) jawaban langsung dibuat â€” tanpa menunggu gulir dan tanpa menekan apa pun. Bisa dipilih **Realtime** atau **Saat menggulir** di Pengaturan.
 ### Diubah
 - **Dropdown "Ubah ke" pada Konverter diganti** dari combobox polos menjadi dropdown bertema (kotak membulat, chevron, daftar dengan judul + keterangan dan sorotan). Pilihan **Gaya** dan **Bahasa hasil** di Tulis ulang memakai gaya yang sama.
-- Jeda auto scan kini desimal (0,2–10 detik) sehingga mode realtime terasa instan.
+- Jeda auto scan kini desimal (0,2â€“10 detik) sehingga mode realtime terasa instan.
 - `gemini.py` digantikan oleh `ai.py` (satu implementasi untuk semua penyedia).
 ### Catatan
 - **Aman untuk kuota:** perubahan layar digabung (debounce) dan layar yang sama tidak dipindai dua kali; area jendela program diabaikan agar jawaban yang muncul tidak memicu pindai berulang. Batas pindai per sesi tetap ada.
 - Perubahan yang terjadi **saat** jawaban sedang diproses tetap dipindai setelah proses selesai, jadi soal baru tidak terlewat.
 - Token yang dilaporkan berasal dari penyedia masing-masing; bila penyedia tidak mengirim info pemakaian, angka bisa tampil 0.
-- Penyedia tanpa dukungan gambar (mis. Groq, DeepSeek) tidak bisa dipakai untuk Scan layar/auto scan — program memberi peringatan di Pengaturan.
+- Penyedia tanpa dukungan gambar (mis. Groq, DeepSeek) tidak bisa dipakai untuk Scan layar/auto scan â€” program memberi peringatan di Pengaturan.
 
 ## [3.10.0] - 2026-12-09
 ### Ditambahkan
-- **Auto scan (pindai saat menggulir).** Tombol baru di tab **Tanya AI**, hotkey `Ctrl+Alt+W`, dan menu tray. Saat aktif, program memantau roda mouse: setiap kali kamu berhenti menggulir, layar dipotret lalu dijawab otomatis dan ditandai `— Pindai #n · jam —`. Sesi berhenti saat kamu menekan **Stop auto scan**, `Esc`, hotkey yang sama, atau pindah tab. Jeda setelah berhenti menggulir dan batas pindai per sesi bisa diatur di **Pengaturan → Pindai otomatis**.
+- **Auto scan (pindai saat menggulir).** Tombol baru di tab **Tanya AI**, hotkey `Ctrl+Alt+W`, dan menu tray. Saat aktif, program memantau roda mouse: setiap kali kamu berhenti menggulir, layar dipotret lalu dijawab otomatis dan ditandai `â€” Pindai #n Â· jam â€”`. Sesi berhenti saat kamu menekan **Stop auto scan**, `Esc`, hotkey yang sama, atau pindah tab. Jeda setelah berhenti menggulir dan batas pindai per sesi bisa diatur di **Pengaturan â†’ Pindai otomatis**.
 ### Diubah
 - **Tema bawaan berganti** dari Matte Black beraksen oranye menjadi **Matte Indigo**: latar hitam kebiruan dengan aksen indigo yang lembut. Lima tema tetap tersedia dan semuanya lulus uji kontras WCAG.
 ### Catatan
-- **Screenshot tidak pernah disimpan ke penyimpanan.** Hasil scan layar, scan area, maupun auto scan hanya berada di memori selama diproses, lalu dilepas (buffer layar ditutup segera). Tidak ada file gambar sementara di disk, jadi tidak memakan penyimpanan — cocok untuk laptop dengan ruang terbatas.
+- **Screenshot tidak pernah disimpan ke penyimpanan.** Hasil scan layar, scan area, maupun auto scan hanya berada di memori selama diproses, lalu dilepas (buffer layar ditutup segera). Tidak ada file gambar sementara di disk, jadi tidak memakan penyimpanan â€” cocok untuk laptop dengan ruang terbatas.
 - Auto scan memakai satu permintaan Gemini per pindai. Batas bawaan 10 pindai per sesi (bisa diubah, 0 = tanpa batas) supaya kuota API tetap aman.
 
 ## [3.0.0] - 2026-12-06
 ### Ditambahkan
-- **Panduan untuk pengguna baru**, muncul otomatis saat program pertama kali dibuka: perkenalan fitur, langkah memasang API key dari Google AI Studio (ada tombol buka AI Studio dan tes koneksi), serta cara memakai tiap tab beserta daftar hotkey. Bisa dibuka lagi lewat tombol **?** di jendela, menu tray **Panduan penggunaan…**, atau Pengaturan → **Buka panduan**.
-- **Lima tema warna:** Matte Black (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua, masing-masing dengan aksen yang cocok. Pilih di Pengaturan → Tampilan; tema langsung diterapkan tanpa restart. Semua tema lulus uji kontras warna (teks utama minimal 7:1).
+- **Panduan untuk pengguna baru**, muncul otomatis saat program pertama kali dibuka: perkenalan fitur, langkah memasang API key dari Google AI Studio (ada tombol buka AI Studio dan tes koneksi), serta cara memakai tiap tab beserta daftar hotkey. Bisa dibuka lagi lewat tombol **?** di jendela, menu tray **Panduan penggunaanâ€¦**, atau Pengaturan â†’ **Buka panduan**.
+- **Lima tema warna:** Matte Black (bawaan), Putih, Abu-abu, Ungu, dan Biru Tua, masing-masing dengan aksen yang cocok. Pilih di Pengaturan â†’ Tampilan; tema langsung diterapkan tanpa restart. Semua tema lulus uji kontras warna (teks utama minimal 7:1).
 ### Diubah
 - **Tata letak baru yang lebih ramah:** header ringkas (bantuan, pengaturan, tutup), tiga tab yang jelas terlihat sebagai tombol (**Tanya AI**, **Konversi**, **Tulis ulang**), tombol **Scan layar** dan **Scan area** yang besar lengkap dengan petunjuk hotkey, dan **mode jawaban berupa tombol pilihan** (Direct / Jelaskan / Terjemah) dengan penjelasan singkat, bukan lagi tulisan.
 - Mode Parafrase / Humanize juga memakai tombol pilihan.
 - Semua tombol memakai gaya membulat yang seragam dengan efek sorot dan tekan.
-- Ukuran jendela bawaan lebih besar (460×560) agar kontrol lebih lega. Ikon bantuan, pengaturan, dan tutup digambar sendiri sehingga tampil sama di semua komputer.
+- Ukuran jendela bawaan lebih besar (460Ã—560) agar kontrol lebih lega. Ikon bantuan, pengaturan, dan tutup digambar sendiri sehingga tampil sama di semua komputer.
 ### Catatan
 - Tampilan berubah total, jadi ini rilis mayor. Pengaturan lamamu tetap terbawa; tema bawaan sekarang Matte Black.
 - Pengguna lama yang sudah punya API key tidak akan melihat panduan otomatis; panduan bisa dibuka kapan saja.
@@ -271,7 +289,7 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 ## [2.5.0] - 2026-12-05
 ### Ditambahkan
 - **Pembaruan otomatis** dari GitHub Releases: program memberi tahu saat ada versi baru; tombol **Perbarui sekarang** mengunduh, memverifikasi checksum SHA-256, memasang, lalu memulai ulang sendiri. Ada juga **Lewati versi ini** dan opsi **Pasang update otomatis** di Pengaturan.
-- **Changelog di dalam program**: terbuka otomatis hanya sekali, saat pertama kali program berjalan setelah update. Selanjutnya bisa dilihat lewat menu tray **Apa yang baru…** atau Pengaturan → **Lihat changelog**.
+- **Changelog di dalam program**: terbuka otomatis hanya sekali, saat pertama kali program berjalan setelah update. Selanjutnya bisa dilihat lewat menu tray **Apa yang baruâ€¦** atau Pengaturan â†’ **Lihat changelog**.
 - Catatan rilis di halaman GitHub Releases kini diambil dari `CHANGELOG.md`.
 ### Diubah
 - **Performa:** klien Gemini ringan berbasis REST menggantikan library `google-genai` (RAM saat diam turun dari sekitar 76 MB ke sekitar 50 MB pada pengukuran di Linux, startup lebih cepat, ukuran `.exe` jauh lebih kecil).
@@ -289,8 +307,8 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [2.3.0] - 2026-12-04
 ### Ditambahkan
-- **Converter ala iLovePDF:** pilihan "Ubah ke" dengan 14 alat: Ke Markdown, Ke PDF (satu per satu), Gabung jadi satu PDF, PDF → PNG/JPG/Teks/Word (teks saja), Pisah, Ambil halaman, Putar 90°/180°/270°, Kompres (seimbang/maksimal).
-- Word/PowerPoint/Excel → PDF lewat Microsoft Office atau LibreOffice jika terpasang; jika tidak, versi sederhana.
+- **Converter ala iLovePDF:** pilihan "Ubah ke" dengan 14 alat: Ke Markdown, Ke PDF (satu per satu), Gabung jadi satu PDF, PDF â†’ PNG/JPG/Teks/Word (teks saja), Pisah, Ambil halaman, Putar 90Â°/180Â°/270Â°, Kompres (seimbang/maksimal).
+- Word/PowerPoint/Excel â†’ PDF lewat Microsoft Office atau LibreOffice jika terpasang; jika tidak, versi sederhana.
 - Tombol **Buka folder** untuk menampilkan file hasil; hasil tidak pernah menimpa file lama.
 - Jendela otomatis membesar saat tampilan converter dibuka. Dependensi baru: reportlab, pypdfium2.
 ### Diperbaiki
@@ -310,7 +328,7 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 - **Toolbar bergambar** di bawah title bar: Scan layar, Scan area, Konversi (ikon digambar lewat kode, tanpa file gambar tambahan).
 - **Converter file ke Markdown** dengan seret & lepas atau pilih file: PDF, DOCX, PPTX, XLSX, CSV/TSV, JSON, TXT (lokal), serta gambar dan PDF scan (lewat Gemini).
 - Konversi banyak file sekaligus, tombol Salin / Simpan .md, dan opsi simpan otomatis di samping file asli.
-- Hotkey baru `Ctrl+Alt+C` dan menu tray "Converter file…".
+- Hotkey baru `Ctrl+Alt+C` dan menu tray "Converter fileâ€¦".
 ### Diubah
 - Logika konversi dipisah ke `converters.py`. Dependensi baru: pypdf, python-docx, python-pptx, openpyxl, tkinterdnd2.
 - `build.bat` memasang dependensi dari `requirements.txt`.
@@ -329,7 +347,7 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 - Jendela Pengaturan: API key, model, hotkey (perekam tombol), transparansi, ukuran font, tombol **Tes koneksi**.
 - Tiga mode jawaban: Direct, Jelaskan, Terjemah.
 - Jendela bisa digeser dan di-resize; posisi dan ukuran diingat.
-- Tombol Salin, ukuran font A−/A+, animasi memproses, efek fade-in.
+- Tombol Salin, ukuran font Aâˆ’/A+, animasi memproses, efek fade-in.
 - Opsi auto-copy, auto-sembunyi, dan jalan otomatis saat Windows start.
 - Cek update otomatis lewat GitHub Releases.
 - Build `.exe` tanpa terminal (`build.bat`) dan rilis otomatis lewat GitHub Actions.
