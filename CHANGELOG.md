@@ -5,6 +5,22 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.24.0] - 2026-12-11
+### Ditambahkan - konversi otomatis folder pengawas
+- **Tunjuk satu folder, lalu lupakan.** Berkas baru (atau yang berubah) di folder itu otomatis
+  dikonversi memakai alat yang dipilih, dan hasilnya disimpan di samping berkas asal.
+- **Tanpa kuota:** proses memakai mesin konversi lokal (`converters.py`). Gambar dilewati supaya
+  tidak memicu AI, jadi tidak ada permintaan ke Gemini.
+- **Aman terhadap penyalinan setengah jadi:** berkas baru diproses setelah 2 detik tidak berubah,
+  dan berkas sementara Office (`~$...`) diabaikan.
+- **Tidak berulang:** daftar berkas terproses disimpan di `%APPDATA%\FloatingAI\watch_seen.json`
+  (maksimal 3.000 entri), jadi berkas yang sama tidak dikonversi lagi saat program dibuka ulang.
+- Pengaturan - Scan: centang **Pantau folder ini**, pilih folder, alat tujuan, dan jeda pemeriksaan.
+### Catatan
+- Modul baru `watchfolder.py` (murni logika) + `tests/test_watchfolder.py` (8 test).
+- Total **178 test** lulus.
+
+
 ## [3.23.0] - 2026-12-11
 ### Ditambahkan - riwayat terenkripsi
 - **Isi riwayat jawaban disandikan** memakai Windows DPAPI (`history.jsonl`): pertanyaan dan jawaban

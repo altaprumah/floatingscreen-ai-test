@@ -38,6 +38,7 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 - **Ramah penyimpanan:** screenshot **tidak pernah ditulis ke disk** — hanya diproses di memori lalu dilepas, jadi tidak memakan ruang penyimpanan
 - **Tiga mode:** Direct (jawaban singkat), Jelaskan (jawaban + alasan), Terjemah (terjemahan teks di layar)
 - **Penjaga kuota harian:** hitung permintaan AI per hari, peringatan di tray saat sisa tinggal 20% atau habis, dan batas yang bisa diatur (0 = tanpa batas)
+- **Konversi otomatis folder pengawas:** tunjuk satu folder, berkas baru langsung diubah (hasil di samping berkas asal) - berjalan lokal, **tanpa kuota**
 - **Command palette `Ctrl+Alt+K`:** satu kotak untuk menjalankan aksi apa pun (scan, chat, rapat, 17 alat konversi, riwayat, pengaturan) tanpa mencari menu - pilih dengan Atas/Bawah, Enter untuk jalan
 - **Scan hanya jendela aktif:** jawaban lebih akurat dan tidak ikut membaca jendela lain (bisa dimatikan di Pengaturan)
 - **Jendela nyaman:** bisa digeser dan di-resize, transparan, ukuran font bisa diatur, tombol Salin, auto-sembunyi

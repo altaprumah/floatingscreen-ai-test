@@ -54,11 +54,12 @@ import store
 import theme
 import ui
 import updater
+import watchfolder
 from winutil import (apply_window_glass, enable_dpi_awareness, pretty_hotkey,
                      set_no_capture, trim_memory)
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.23.0"
+__version__ = "3.24.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -112,6 +113,11 @@ DEFAULTS = {
     "meeting_interval": 10.0,
     "meeting_keywords": meeting.keywords_text(meeting.DEFAULT_KEYWORDS),
     "meeting_folder": "",
+    # Konversi otomatis: berkas baru di satu folder langsung diubah (tanpa kuota).
+    "watch_enabled": False,
+    "watch_folder": "",
+    "watch_tool": "md",
+    "watch_interval": 5.0,
     "tier": ai.DEFAULT_TIER,
     "tokens_used": 0,
     "quota_daily": 0,
@@ -3605,6 +3611,28 @@ class SettingsWindow:
             row=self.row, column=0, columnspan=2, sticky="w", pady=(px(2), px(8)))
         self.row += 1
 
+        self._section("KONVERSI OTOMATIS (FOLDER PENGAWAS)")
+        self.v_watch = tk.BooleanVar(value=bool(cfg["watch_enabled"]))
+        self._check("Pantau folder ini dan konversi berkas baru (tanpa kuota)", self.v_watch)
+        wf = tk.Frame(self.frm, bg=BG)
+        self.v_watch_dir = tk.StringVar(value=cfg["watch_folder"])
+        tk.Entry(wf, textvariable=self.v_watch_dir, width=26, bg=FIELD, fg=FG,
+                 insertbackground=FG, relief="flat", highlightthickness=1,
+                 highlightbackground=BAR, font=(FONT, 9)).pack(side="left")
+        ui.Pill(wf, "Pilih...", self._pick_watch_dir, kind="ghost", size=8, pady=3,
+                padx=8).pack(side="left", padx=(px(6), 0))
+        self._add("Folder", wf)
+        self.watch_sel = ui.Select(self.frm, [(x.key, x.label, "") for x in cv.TOOLS],
+                                   cfg["watch_tool"], size=9, pady=5)
+        self._add("Ubah ke", self.watch_sel)
+        self.v_watch_int = tk.DoubleVar(value=float(cfg["watch_interval"] or 5.0))
+        self._add("Periksa tiap (detik)", self._spin_float(self.v_watch_int, 2.0, 120.0))
+        tk.Label(self.frm, text="Berkas baru langsung diubah, hasilnya disimpan di samping berkas "
+                                "asal. Gambar dilewati agar tidak memakai kuota.",
+                 bg=BG, fg=MUTED, font=(FONT, 8), wraplength=px(520), justify="left").grid(
+            row=self.row, column=0, columnspan=2, sticky="w", pady=(px(2), px(8)))
+        self.row += 1
+
         self._section("DETEKSI KONTEKS OTOMATIS")
         self.v_capture = tk.BooleanVar(value=bool(cfg["capture_window"]))
         self._check("Tangkap hanya jendela aktif saat Scan layar (lebih akurat)", self.v_capture)
@@ -3771,6 +3799,12 @@ class SettingsWindow:
             initialdir=self.v_meet_dir.get() or str(meeting.default_folder()))
         if folder:
             self.v_meet_dir.set(folder)
+
+    def _pick_watch_dir(self):
+        folder = filedialog.askdirectory(title="Folder yang dipantau",
+                                         initialdir=self.v_watch_dir.get() or str(Path.home()))
+        if folder:
+            self.v_watch_dir.set(folder)
 
     def _spec_from_ui(self) -> dict:
         """Setelan AI dari isi jendela (dipakai tes koneksi & simpan)."""
@@ -3958,6 +3992,7 @@ class SettingsWindow:
             cfg["meeting_auto"] = bool(self.v_meet_auto.get())
             cfg["meeting_interval"] = max(3.0, min(60.0, round(float(self.v_meet_int.get()), 1)))
             cfg["quota_daily"] = max(0, min(2000, int(self.v_quota.get())))
+            cfg["watch_interval"] = max(2.0, min(120.0, round(float(self.v_watch_int.get()), 1)))
         except (tk.TclError, ValueError):
             self.err.config(text="Ukuran font, auto-sembunyi, jeda, dan batas auto scan harus berupa angka.")
             return
@@ -3965,6 +4000,12 @@ class SettingsWindow:
         cfg["capture_window"] = bool(self.v_capture.get())
         cfg["history_encrypt"] = bool(self.v_hist_enc.get())
         store.set_encrypt(cfg["history_encrypt"])
+        cfg["watch_enabled"] = bool(self.v_watch.get())
+        cfg["watch_folder"] = self.v_watch_dir.get().strip()
+        cfg["watch_tool"] = self.watch_sel.get()
+        self.stop_watch()
+        if cfg["watch_enabled"]:
+            self.start_watch()
         cfg["meeting_keywords"] = (self.v_meet_kw.get().strip()
                                    or meeting.keywords_text(meeting.DEFAULT_KEYWORDS))
         cfg["meeting_folder"] = self.v_meet_dir.get().strip()
@@ -4051,6 +4092,9 @@ class App:
                     log.info("Riwayat: %d entri lama disandikan", berubah)
             except Exception:  # noqa: BLE001
                 log.exception("Migrasi enkripsi riwayat gagal")
+        self._watch_stop = threading.Event()
+        self._watch_thread = None
+        self._watch_seen_file = APP_DIR / "watch_seen.json"
         self.conv_busy = False
         self.rw_busy = False
         self.quitting = False
@@ -4066,6 +4110,8 @@ class App:
         self.root.after(6000, self.trim_memory)
         self.root.after(1800, self.maybe_show_whatsnew)
         self.root.after(5000, self._meeting_watch)
+        if self.cfg["watch_enabled"]:
+            self.start_watch()
         if not self.cfg["onboarded"] and not self.cfg.api_key():
             self.root.after(700, self.show_onboarding)          # pengguna baru: panduan lengkap
         elif not self.cfg.api_key():
@@ -4562,6 +4608,11 @@ class App:
             self.overlay.meeting.append(ev[1], baru)   # perbarui panel tanpa merebut layar
         elif kind == "meeting_error":
             self.overlay.meeting.set_status(ev[1], RED)
+        elif kind == "watch_note":
+            if self.overlay.is_visible():
+                self.overlay.conv.set_status(ev[1], MUTED)
+            else:
+                self._notify(ev[1])
         elif kind == "meeting_done":
             self.overlay.meeting.finish(bool(ev[1]), ev[2],
                                         ev[3] if len(ev) > 3 else None)
@@ -5272,6 +5323,69 @@ class App:
         elif tingkat == "rendah" and not getattr(self, "_quota_warn_rendah", False):
             self._quota_warn_rendah = True
             self._notify(quota.pesan(sisa_x, c["quota_daily"]))
+
+    # ---------- konversi otomatis folder pengawas ----------
+    def toggle_watch(self):
+        if self._watch_thread is not None and self._watch_thread.is_alive():
+            self.stop_watch()
+        else:
+            self.start_watch()
+
+    def start_watch(self):
+        folder = (self.cfg["watch_folder"] or "").strip()
+        if not folder:
+            self._notify("Pilih folder yang dipantau di Pengaturan - Scan.")
+            return
+        if self._watch_thread is not None and self._watch_thread.is_alive():
+            return
+        self._watch_stop.clear()
+        self._watch_thread = threading.Thread(target=self._watch_loop, daemon=True)
+        self._watch_thread.start()
+        self._notify("Memantau folder: " + Path(folder).name)
+
+    def stop_watch(self):
+        self._watch_stop.set()
+        self._watch_thread = None
+
+    def _watch_tool(self):
+        return cv.TOOLS_BY_KEY.get(self.cfg["watch_tool"], cv.TOOLS[0])
+
+    def _watch_loop(self):
+        """Konversi berkas baru tanpa AI (0 kuota); gambar dilewati agar hemat kuota."""
+        while not self._watch_stop.wait(max(2.0, float(self.cfg["watch_interval"] or 5))):
+            folder = (self.cfg["watch_folder"] or "").strip()
+            if not folder:
+                continue
+            try:
+                files = watchfolder.only_ready(watchfolder.scan(folder))
+                if not files:
+                    continue
+                seen = watchfolder.load_seen(self._watch_seen_file)
+                tool = self._watch_tool()
+                baru = []
+                for f in files:
+                    k = watchfolder.key_for(f)
+                    if k and k not in seen:
+                        baru.append(f)
+                if not baru:
+                    continue
+                ctx = cv.Ctx(get_client=lambda: self.get_client(self.ai_spec(), "watch"),
+                             model=self.cfg["model"] or ai.model_for(self.cfg["tier"]),
+                             use_ai=False, autosave=True, format_error=friendly_error)
+                for path in baru[:10]:
+                    k = watchfolder.key_for(path)
+                    if path.suffix.lower() in cv.IMAGE_EXT or path.suffix.lower() not in tool.accepts:
+                        seen.add(k)
+                        continue
+                    hasil = cv.run_tool(tool, [path], ctx)
+                    ok = all(r.error is None for r in hasil)
+                    pesan = "; ".join((r.error or r.note) for r in hasil if r.error or r.note)
+                    post(("watch_note", (path.name + ": " + (pesan or "selesai"))[:180]))
+                    if ok:
+                        seen.add(k)
+                watchfolder.save_seen(self._watch_seen_file, seen)
+            except Exception:  # noqa: BLE001
+                log.exception("Folder pengawas gagal")
 
     def trim_memory(self):
         if not self.overlay.is_visible():
