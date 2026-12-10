@@ -47,6 +47,7 @@ import context_detect
 import knowledge
 import meeting
 import privacy
+import quota
 import rewrite as rw
 import secret
 import store
@@ -55,7 +56,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.20.0"
+__version__ = "3.21.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -111,6 +112,9 @@ DEFAULTS = {
     "meeting_folder": "",
     "tier": ai.DEFAULT_TIER,
     "tokens_used": 0,
+    "quota_daily": 0,
+    "quota_used_today": 0,
+    "quota_date": "",
     "save_history": True,
     "privacy_mask_zones": [],
     "privacy_mask_enabled": True,
@@ -288,6 +292,10 @@ class Config:
             self.data["model"] = ""                     # kosong = pakai model bawaan
         else:
             self.data["model"] = model                  # pilihan sendiri tetap dihormati
+        # Kuota harian direset otomatis saat hari berganti.
+        terpakai, hari = quota.reset_jika_ganti_hari(self.data)
+        self.data["quota_used_today"] = terpakai
+        self.data["quota_date"] = hari
 
     def save(self):
         """Simpan config; API key ditulis dalam bentuk tersandi (DPAPI) bila tersedia."""
@@ -2649,7 +2657,8 @@ class Overlay:
         s = getattr(self, "_tok_session", 0)
         t = getattr(self, "_tok_total", 0)
         eng = getattr(self, "_tok_engine", "") or self.engine_label()
-        return f"{eng}\nSesi ini: {ai.fmt_tokens(s)} token\nTotal tersimpan: {ai.fmt_tokens(t)} token"
+        return (f"{eng}\nSesi ini: {ai.fmt_tokens(s)} token"
+                f"\nTotal tersimpan: {ai.fmt_tokens(t)} token\n" + self.quota_text())
 
     def engine_label(self) -> str:
         """Nama pendek model aktif, mis. 'Gemini · 3.6-flash'."""
@@ -3605,6 +3614,8 @@ class SettingsWindow:
         self.v_hedge = tk.BooleanVar(value=bool(cfg["ai_hedge"]))
         self._check("Kirim permintaan cadangan bila server lambat (memakai kuota ekstra)",
                     self.v_hedge)
+        self.v_quota = tk.IntVar(value=int(cfg["quota_daily"] or 0))
+        self._add("Batas permintaan AI / hari (0 = tanpa batas)", self._spin(self.v_quota, 0, 2000))
 
         tf = tk.Frame(self.frm, bg=BG)
         ui.Pill(tf, "Tes koneksi", self._test, kind="secondary", size=9, pady=5).pack(side="left")
@@ -4032,6 +4043,7 @@ class SettingsWindow:
             cfg["auto_scan_mode"] = self.seg_scan.value
             cfg["meeting_auto"] = bool(self.v_meet_auto.get())
             cfg["meeting_interval"] = max(3.0, min(60.0, round(float(self.v_meet_int.get()), 1)))
+            cfg["quota_daily"] = max(0, min(2000, int(self.v_quota.get())))
         except (tk.TclError, ValueError):
             self.err.config(text="Ukuran font, auto-sembunyi, jeda, dan batas auto scan harus berupa angka.")
             return
@@ -4198,6 +4210,7 @@ class App:
             return
         self.tokens_session += n
         self.cfg["tokens_used"] = int(self.cfg["tokens_used"] or 0) + n
+        self._note_quota()
         self.overlay.refresh_engine()
 
     def record(self, kind: str, question: str, answer: str, mode: str = "", tokens: int = 0):
@@ -5294,6 +5307,32 @@ class App:
         fn = aksi.get(key)
         if fn is not None:
             fn()
+
+    # ---------- penjaga kuota harian ----------
+    def quota_text(self):
+        """Ringkasan kuota hari ini (dipakai pada tooltip penghitung token)."""
+        c = self.cfg
+        sisa_x = quota.sisa(c["quota_used_today"], c["quota_daily"])
+        if sisa_x is None:
+            return "Kuota harian: tanpa batas"
+        return "Kuota hari ini: %d/%d terpakai, sisa %d" % (
+            int(c["quota_used_today"]), int(c["quota_daily"]), sisa_x)
+
+    def _note_quota(self):
+        """Catat satu permintaan AI; beri peringatan lembut saat menipis atau habis."""
+        c = self.cfg
+        terpakai, hari = quota.reset_jika_ganti_hari(c.data)
+        c["quota_used_today"] = terpakai + 1
+        c["quota_date"] = hari
+        c.save()
+        sisa_x = quota.sisa(c["quota_used_today"], c["quota_daily"])
+        tingkat = quota.tingkat(sisa_x, c["quota_daily"])
+        if tingkat == "habis" and not getattr(self, "_quota_warn_habis", False):
+            self._quota_warn_habis = True
+            self._notify(quota.pesan(sisa_x, c["quota_daily"]))
+        elif tingkat == "rendah" and not getattr(self, "_quota_warn_rendah", False):
+            self._quota_warn_rendah = True
+            self._notify(quota.pesan(sisa_x, c["quota_daily"]))
 
     def trim_memory(self):
         if not self.overlay.is_visible():

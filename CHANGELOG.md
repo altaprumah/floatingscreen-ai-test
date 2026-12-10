@@ -5,6 +5,21 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.21.0] - 2026-12-10
+### Ditambahkan - penjaga kuota harian
+- **Hitung pemakaian per hari.** Setiap jawaban AI yang berhasil menambah penghitung
+  "permintaan hari ini", dan otomatis direset saat tanggal berganti.
+- **Peringatan lembut** lewat notifikasi tray saat sisa kuota tinggal sekitar 20% dan saat habis,
+  plus ringkasan "Kuota hari ini: X/Y terpakai, sisa N" pada tooltip penghitung token.
+- **Batas bisa diatur** di Pengaturan - AI & Model (0 = tanpa batas). Sengaja TIDAK memblokir
+  fitur: angkanya perkiraan, pembatasan resmi tetap di sisi Google, jadi salah menebak tidak
+  mematikan scan/chat.
+### Catatan
+- Modul baru `quota.py` (murni logika) + `tests/test_quota.py` (9 test). Total **154 test** lulus.
+- OCR lokal (Windows.Media.Ocr) sudah dicoba, tetapi paket OCR Windows tidak tersedia di mesin
+  uji sehingga fitur itu ditunda agar tidak menimbulkan regresi.
+
+
 ## [3.20.0] - 2026-12-10
 ### Ditambahkan - Command Palette (satu pintu untuk semua aksi)
 - **Ctrl+Alt+K** (atau menu tray "Perintah cepat") membuka satu kotak: ketik `scan`, `pdf`,
