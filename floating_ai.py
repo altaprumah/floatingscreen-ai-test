@@ -40,7 +40,9 @@ from pynput import keyboard, mouse
 import converters as cv
 import ai
 import av
+import capture
 import changelog
+import commands
 import context_detect
 import knowledge
 import meeting
@@ -53,7 +55,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.19.1"
+__version__ = "3.20.0"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -94,12 +96,14 @@ DEFAULTS = {
     "hotkey_convert": "<ctrl>+<alt>+c",
     "hotkey_rewrite": "<ctrl>+<alt>+r",
     "hotkey_autoscan": "<ctrl>+<alt>+w",
+    "hotkey_palette": "<ctrl>+<alt>+k",
     "hotkey_chat": "<ctrl>+<alt>+t",
     "convert_autosave": False,
     "convert_tool": "md",
     "auto_scan_mode": "realtime",
     "auto_scan_delay": 0.5,
     "auto_scan_max": 10,
+    "capture_window": True,
     # Rapat (Google Meet / Zoom): potret layar berkala -> teks -> rangkuman.
     "meeting_auto": False,
     "meeting_interval": 10.0,
@@ -137,7 +141,8 @@ DEFAULTS = {
 
 # Semua kunci hotkey yang bisa diubah pengguna (dipakai untuk validasi jumlah & reset ke default).
 HOTKEY_KEYS = ("hotkey_ask", "hotkey_area", "hotkey_convert", "hotkey_rewrite",
-               "hotkey_autoscan", "hotkey_chat", "hotkey_toggle", "hotkey_mode", "hotkey_quit")
+               "hotkey_autoscan", "hotkey_chat", "hotkey_toggle", "hotkey_mode",
+               "hotkey_palette", "hotkey_quit")
 
 # Model bawaan versi lama (tiga tingkat Hemat/Standar/Tinggi). Versi ini hanya memakai
 # satu tingkat (Standar), jadi nilai lama di config otomatis diganti model Standar.
@@ -3187,6 +3192,122 @@ class Overlay:
 
 
 # ============================== RIWAYAT ==============================
+class CommandPalette(tk.Toplevel):
+    """Kotak perintah (Ctrl+Alt+K): ketik aksi apa pun, Enter untuk menjalankan."""
+
+    W = 560
+
+    def __init__(self, app):
+        super().__init__(app.root)
+        self.app = app
+        self.cmds = commands.build_commands(cv.TOOLS)
+        self.hasil = []
+        self.sel = 0
+        self._rows = []
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)
+        self.configure(bg=BORDER)
+        lebar = px(self.W)
+        x = max(px(20), (self.winfo_screenwidth() - lebar) // 2)
+        y = int(self.winfo_screenheight() * 0.16)
+        self.geometry("%dx210+%d+%d" % (lebar, x, y))
+
+        inner = tk.Frame(self, bg=BG)
+        inner.pack(fill="both", expand=True, padx=1, pady=1)
+        self.v = tk.StringVar()
+        self.entry = tk.Entry(inner, textvariable=self.v, bg=FIELD, fg=FG, insertbackground=FG,
+                              relief="flat", font=(FONT, 12), highlightthickness=0)
+        self.entry.pack(fill="x", padx=px(12), pady=(px(12), px(8)))
+        self.entry.bind("<KeyRelease>", lambda e: self._refresh())
+        self.entry.bind("<Down>", self._on_down)
+        self.entry.bind("<Up>", self._on_up)
+        self.entry.bind("<Return>", self._on_enter)
+        self.bind("<Escape>", lambda e: self.close())
+
+        self.list = tk.Frame(inner, bg=BG)
+        self.list.pack(fill="both", expand=True, padx=px(8), pady=(0, px(6)))
+        tk.Label(inner, text="Atas/Bawah pilih  -  Enter jalankan  -  Esc tutup",
+                 bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(
+            fill="x", padx=px(12), pady=(0, px(8)))
+        self._refresh()
+        self.entry.focus_force()
+        self.bind("<FocusOut>", lambda e: self.after(150, self._maybe_close))
+
+    def _on_down(self, _e=None):
+        self._move(1)
+        return "break"
+
+    def _on_up(self, _e=None):
+        self._move(-1)
+        return "break"
+
+    def _on_enter(self, _e=None):
+        self._run()
+        return "break"
+
+    def _maybe_close(self):
+        try:
+            if self.focus_get() is None:
+                self.close()
+        except tk.TclError:
+            self.close()
+
+    def _move(self, arah):
+        if not self.hasil:
+            return
+        self.sel = (self.sel + arah) % len(self.hasil)
+        self._paint()
+
+    def _refresh(self):
+        self.hasil = commands.search(self.cmds, self.v.get(), limit=8)
+        if len(self.hasil) <= self.sel:
+            self.sel = 0
+        for w in self.list.winfo_children():
+            w.destroy()
+        self._rows = []
+        if not self.hasil:
+            tk.Label(self.list, text="Tidak ada perintah yang cocok.", bg=BG, fg=MUTED,
+                     font=(FONT, 9), anchor="w").pack(fill="x", pady=px(6))
+            return
+        for i, cmd in enumerate(self.hasil):
+            row = tk.Frame(self.list, bg=BG, cursor="hand2")
+            row.pack(fill="x", pady=1)
+            lbl = tk.Label(row, text=cmd.label, bg=BG, fg=FG, font=(FONT, 10), anchor="w")
+            lbl.pack(side="left", padx=px(10), pady=px(5))
+            if cmd.hint:
+                tk.Label(row, text=cmd.hint, bg=BG, fg=MUTED, font=(FONT, 8)).pack(
+                    side="right", padx=px(8))
+            for w in (row, lbl):
+                w.bind("<Button-1>", lambda e, i=i: self._pick(i))
+            self._rows.append((row, lbl))
+        self._paint()
+
+    def _paint(self):
+        for i, (row, lbl) in enumerate(self._rows):
+            aktif = (i == self.sel)
+            warna = ACCENT if aktif else BG
+            row.config(bg=warna)
+            lbl.config(bg=warna, fg=ON_ACCENT if aktif else FG)
+
+    def _pick(self, i):
+        self.sel = i
+        self._run()
+
+    def _run(self):
+        if not self.hasil:
+            return
+        cmd = self.hasil[self.sel]
+        self.close()
+        self.app.run_command(cmd.key)
+
+    def close(self):
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
+        if getattr(self.app, "palette", None) is self:
+            self.app.palette = None
+
 class HistoryDialog:
     """Daftar jawaban lama: cari, salin, simpan .md, atau jadikan catatan belajar."""
 
@@ -3517,6 +3638,7 @@ class SettingsWindow:
                            ("hotkey_autoscan", "Auto scan"),
                            ("hotkey_toggle", "Tampil / sembunyi"),
                            ("hotkey_mode", "Ganti mode"),
+                           ("hotkey_palette", "Command palette (Ctrl+Alt+K)"),
                            ("hotkey_quit", "Keluar")):
             self.hk[key] = HotkeyEntry(self.frm, cfg[key])
             self._add(label, self.hk[key])
@@ -3561,6 +3683,8 @@ class SettingsWindow:
         self.row += 1
 
         self._section("DETEKSI KONTEKS OTOMATIS")
+        self.v_capture = tk.BooleanVar(value=bool(cfg["capture_window"]))
+        self._check("Tangkap hanya jendela aktif saat Scan layar (lebih akurat)", self.v_capture)
         self.v_ctx = tk.BooleanVar(value=bool(cfg["smart_context"]))
         self._check("Sesuaikan jawaban dengan aplikasi aktif (Smart Context)", self.v_ctx)
 
@@ -3912,6 +4036,7 @@ class SettingsWindow:
             self.err.config(text="Ukuran font, auto-sembunyi, jeda, dan batas auto scan harus berupa angka.")
             return
         cfg["auto_copy"] = bool(self.v_copy.get())
+        cfg["capture_window"] = bool(self.v_capture.get())
         cfg["meeting_keywords"] = (self.v_meet_kw.get().strip()
                                    or meeting.keywords_text(meeting.DEFAULT_KEYWORDS))
         cfg["meeting_folder"] = self.v_meet_dir.get().strip()
@@ -3976,6 +4101,7 @@ class App:
         self._chat_cancel = None
         # Rapat (Meet/Zoom): potret layar berkala -> teks -> rangkuman.
         self.meeting = None
+        self.palette = None
         self.meeting_running = False
         self.meeting_busy = False
         self._meeting_after = None
@@ -4184,6 +4310,7 @@ class App:
             source["hotkey_autoscan"]: put("autoscan_toggle"),
             source["hotkey_toggle"]: put("toggle"),
             source["hotkey_mode"]: put("cycle_mode"),
+            source["hotkey_palette"]: put("open_palette"),
             source["hotkey_quit"]: put("quit"),
         }
 
@@ -4217,6 +4344,7 @@ class App:
             pystray.MenuItem("Chat (kirim file)…", put("open_chat")),
             pystray.MenuItem("Rekam rapat (Meet/Zoom)", put("meeting_toggle"),
                              checked=lambda item: bool(self.meeting_running)),
+            pystray.MenuItem("Perintah cepat (Ctrl+Alt+K)", put("open_palette")),
             pystray.MenuItem("Riwayat jawaban…", put("history")),
             pystray.MenuItem("Converter file…", put("open_convert")),
             pystray.MenuItem("Tulis ulang (parafrase / humanize)…", put("open_rewrite")),
@@ -4485,6 +4613,8 @@ class App:
             self.overlay.chatp.append_stream(ev[1])
         elif kind == "chat_phase":
             self.overlay.chatp.set_phase(ev[1])
+        elif kind == "open_palette":
+            self.open_palette()
         elif kind == "meeting_toggle":
             self.toggle_meeting()
         elif kind == "meeting_line":
@@ -4778,6 +4908,16 @@ class App:
             time.sleep(0.12)
         try:
             raw = grab_screen()
+            if not area and capture.should_crop(self.cfg["capture_window"],
+                                              context_detect.get_active_window()):
+                win = context_detect.get_active_window()
+                if not context_detect.is_self_window(win):
+                    kotak = capture.clip_box(capture.window_rect(win.get("hwnd")),
+                                             raw.width, raw.height)
+                    if kotak:
+                        potong = raw.crop(kotak)
+                        raw.close()
+                        raw = potong
             if area:
                 AreaSelector(self, raw, lambda box: self._on_area(raw, box))
             else:
@@ -5110,6 +5250,50 @@ class App:
             log.exception("Pemantau rapat gagal")
         if not self.quitting:
             self.root.after(5000, self._meeting_watch)
+
+    # ---------- command palette ----------
+    def open_palette(self):
+        """Satu pintu untuk semua aksi (Ctrl+Alt+K)."""
+        if getattr(self, "palette", None) is not None:
+            try:
+                self.palette.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self.palette = None
+        self.palette = CommandPalette(self)
+
+    def run_command(self, key):
+        """Jalankan perintah dari Command Palette."""
+        if key.startswith("convert:"):
+            kunci = key.split(":", 1)[1]
+            self.cfg["convert_tool"] = kunci
+            self.cfg.save()
+            self.open_converter()
+            try:
+                self.overlay.conv.sel.set(kunci)
+                self.overlay.conv._on_tool(kunci)
+            except Exception:  # noqa: BLE001
+                pass
+            return
+        aksi = {
+            "ask": lambda: self.start_ask(),
+            "ask_area": lambda: self.start_ask(area=True),
+            "autoscan": self.toggle_autoscan,
+            "chat": self.open_chat,
+            "meeting": self.toggle_meeting,
+            "rewrite": self.open_rewrite,
+            "convert": self.open_converter,
+            "history": self.show_history,
+            "settings": self.open_settings,
+            "check_update": lambda: self.check_updates(manual=True),
+            "changelog": self.show_onboarding,
+            "guide": self.show_onboarding,
+            "hide": lambda: self.overlay.hide(),
+            "quit": self.quit,
+        }
+        fn = aksi.get(key)
+        if fn is not None:
+            fn()
 
     def trim_memory(self):
         if not self.overlay.is_visible():

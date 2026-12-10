@@ -5,6 +5,28 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.20.0] - 2026-12-10
+### Ditambahkan - Command Palette (satu pintu untuk semua aksi)
+- **Ctrl+Alt+K** (atau menu tray "Perintah cepat") membuka satu kotak: ketik `scan`, `pdf`,
+  `rapat`, `riwayat`, `tema`, dan seterusnya. Hasil terurut (awalan diutamakan), lalu
+  **Atas/Bawah + Enter** untuk menjalankan, **Esc** untuk menutup.
+- Mencakup semua aksi (scan penuh/area, auto scan, chat, rapat, tulis ulang, riwayat, pengaturan,
+  cek pembaruan, panduan, sembunyikan, keluar) dan seluruh 17 alat konversi. Memilih
+  "Konversi: ..." langsung membuka tab Konversi dengan alat tersebut terpilih.
+- Hotkey global baru dipilih **Ctrl+Alt+K** (bukan Ctrl+K) supaya tidak bentrok dengan Ctrl+K di
+  VS Code dan aplikasi lain. Bisa diubah di Pengaturan - Hotkey.
+### Diubah - Scan layar lebih akurat
+- **Scan layar kini memotret hanya jendela aktif**, bukan seluruh layar (bisa dimatikan di
+  Pengaturan - Scan). Jawaban tidak lagi ikut membaca jendela lain yang terlihat, gambar lebih
+  kecil (lebih cepat & hemat kuota), dan privasi lebih terjaga.
+- Bila jendela aktif tidak layak dipotret (terlalu kecil, atau jendela program sendiri), otomatis
+  kembali ke potret layar penuh - tidak ada kegagalan diam-diam.
+### Catatan
+- Modul baru `commands.py` (katalog + pencarian, tanpa GUI) dan `capture.py` (potong jendela).
+  Test baru: `tests/test_commands.py` (10) dan `tests/test_capture.py` (6).
+- Total unit test kini **145**, semuanya lulus.
+
+
 ## [3.19.1] - 2026-12-10
 ### Dihapus - mode widget tepi layar (dock)
 - **Mode dock dibatalkan dan dihapus seluruhnya** (`dock.py`, mixin, tesnya, kunci config
