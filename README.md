@@ -37,7 +37,6 @@ Asisten AI melayang untuk layarmu: **tekan hotkey, program mengambil screenshot,
 - **Cepat & hemat:** jawaban Gemini tidak memakai mode "berpikir panjang", gambar dikirim 1280×720, koneksi dipakai ulang, dan **layar yang sama tidak dikirim dua kali** (jawaban dari cache, 0 token)
 - **Ramah penyimpanan:** screenshot **tidak pernah ditulis ke disk** — hanya diproses di memori lalu dilepas, jadi tidak memakan ruang penyimpanan
 - **Tiga mode:** Direct (jawaban singkat), Jelaskan (jawaban + alasan), Terjemah (terjemahan teks di layar)
-- **Mode widget tepi layar:** seret jendela ke tepi layar (kiri/kanan/atas/bawah) lalu lepas - jendela menempel dengan animasi halus, menggulung jadi sliver 12 px saat kursor menjauh, dan terbuka lagi saat kursor mendekat. Ada **Sembunyikan total** di menu tray bila ingin benar-benar bersih dari layar (pulihkan lewat tray atau hotkey)
 - **Jendela nyaman:** bisa digeser dan di-resize, transparan, ukuran font bisa diatur, tombol Salin, auto-sembunyi
 - **System tray:** kontrol penuh tanpa membuka terminal
 - **Pengaturan lengkap:** API key, model, hotkey (cukup tekan kombinasinya), tampilan, tombol *Tes koneksi*

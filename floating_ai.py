@@ -42,7 +42,6 @@ import ai
 import av
 import changelog
 import context_detect
-import dock
 import knowledge
 import meeting
 import privacy
@@ -54,7 +53,7 @@ import ui
 import updater
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.19.0"
+__version__ = "3.19.1"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -133,8 +132,6 @@ DEFAULTS = {
     "skip_version": "",
     "theme": "matte",
     "onboarded": False,
-    # Mode widget tepi layar (dock): "" = jendela melayang biasa.
-    "dock_edge": "", "dock_collapse": True, "dock_hidden": False,
     "win_w": None, "win_h": None, "win_x": None, "win_y": None,
 }
 
@@ -2395,208 +2392,7 @@ class OnboardingDialog:
 
 
 # ============================== OVERLAY ==============================
-class DockMixin:
-    """Mode widget tepi: tempel ke tepi, gulung jadi sliver, buka saat kursor mendekat.
-
-    Logika geometri murni ada di `dock.py` (bisa dites tanpa GUI). Kelas ini hanya
-    menjembatani geometri tersebut dengan jendela tkinter.
-    """
-
-    HOVER_OPEN = 0.30        # detik kursor berhenti di pegangan sebelum terbuka
-    LEAVE_CLOSE = 0.70       # detik setelah kursor pergi sebelum menggulung
-    POLL_MS = 120            # interval pantau kursor (hanya aktif di mode tepi)
-
-    # ---------- area dan posisi ----------
-    def _work_area(self):
-        """Area kerja monitor (tanpa taskbar) supaya widget tidak menutupi taskbar."""
-        if sys.platform == "win32":
-            try:
-                from ctypes import wintypes
-                r = wintypes.RECT()
-                if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(r), 0):
-                    if r.left < r.right and r.top < r.bottom:
-                        return (r.left, r.top, r.right, r.bottom)
-            except Exception:  # noqa: BLE001
-                pass
-        return (0, 0, self.win.winfo_screenwidth(), self.win.winfo_screenheight())
-
-    def _rect_wh(self):
-        return (self.win.winfo_x(), self.win.winfo_y(),
-                self.win.winfo_width(), self.win.winfo_height())
-
-    # ---------- animasi ----------
-    def _glide_to(self, x, y, steps=8, ms=24):
-        """Geser bertahap (ease-out). Hanya posisi yang berubah, jadi ringan untuk tkinter."""
-        if self._glide_job:
-            try:
-                self.win.after_cancel(self._glide_job)
-            except Exception:  # noqa: BLE001
-                pass
-            self._glide_job = None
-        awal = (self.win.winfo_x(), self.win.winfo_y())
-        if (int(x), int(y)) == awal:
-            return
-        frames = dock.glide_steps(awal, (x, y), steps)
-
-        def langkah(i=0):
-            if len(frames) <= i:
-                self._glide_job = None
-                return
-            fx, fy = frames[i]
-            try:
-                self.win.geometry("+%d+%d" % (fx, fy))
-            except tk.TclError:
-                self._glide_job = None
-                return
-            self._glide_job = self.win.after(ms, langkah, i + 1)
-
-        langkah()
-
-    # ---------- tempel dan lepas tepi ----------
-    def dock_attach(self, edge, animate=True):
-        """Tempelkan ke tepi (dari drag and drop atau pemulihan config)."""
-        if edge not in dock.EDGES:
-            return
-        c = self.app.cfg
-        c["dock_edge"] = edge
-        c["dock_hidden"] = False
-        x, y, w, h = self._rect_wh()
-        tx, ty = dock.open_rect(edge, x, y, w, h, self._work_area())
-        self._collapsed = False
-        if animate:
-            self._glide_to(tx, ty)
-        else:
-            self.win.geometry("+%d+%d" % (tx, ty))
-        c.save()
-        self._dock_start()
-
-    def _dock_detach(self):
-        c = self.app.cfg
-        if not c["dock_edge"]:
-            return False
-        c["dock_edge"] = ""
-        c["dock_hidden"] = False
-        self._dock_stop()
-        return True
-
-    def _dock_after_release(self):
-        """Dipanggil saat drag atau resize selesai: tempel bila dilepas dekat tepi layar."""
-        edge = dock.nearest_edge(*self._rect_wh(), area=self._work_area())
-        if edge:
-            self.dock_attach(edge)
-            return True
-        self._dock_detach()
-        return False
-
-    def _dock_restore(self):
-        """Pulihkan mode tepi saat program dibuka (tanpa animasi, lalu digulung)."""
-        def pasang():
-            c = self.app.cfg
-            if not c["dock_edge"]:
-                return
-            if c["dock_hidden"]:
-                self.win.withdraw()
-                self._dock_start()
-                return
-            x, y, w, h = self._rect_wh()
-            tx, ty = dock.open_rect(c["dock_edge"], x, y, w, h, self._work_area())
-            self.win.geometry("+%d+%d" % (tx, ty))
-            self._dock_start()
-            if c["dock_collapse"]:
-                self.win.after(260, self._dock_collapse)
-        self.win.after(80, pasang)
-
-    # ---------- gulung dan buka ----------
-    def _dock_collapse(self):
-        edge = self.app.cfg["dock_edge"]
-        if not edge or self._collapsed:
-            return
-        tx, ty = dock.collapsed_rect(edge, *self._rect_wh(), area=self._work_area())
-        self._collapsed = True
-        self._glide_to(tx, ty, steps=6, ms=20)
-
-    def _dock_expand(self):
-        edge = self.app.cfg["dock_edge"]
-        if not edge or not self._collapsed:
-            return
-        tx, ty = dock.open_rect(edge, *self._rect_wh(), area=self._work_area())
-        self._collapsed = False
-        self._glide_to(tx, ty, steps=6, ms=20)
-
-    def _dock_busy(self):
-        """Jangan menggulung saat mengetik, AI bekerja, atau rapat sedang direkam."""
-        app = self.app
-        typed = getattr(self, "has_typed", None)
-        return bool(getattr(app, "busy", False) or getattr(app, "chat_busy", False)
-                    or getattr(app, "meeting_running", False)
-                    or (callable(typed) and typed()))
-
-    def _dock_start(self):
-        c = self.app.cfg
-        if self._dock_job is None and c["dock_edge"] and not c["dock_hidden"]:
-            self._dock_job = self.win.after(self.POLL_MS, self._dock_poll)
-
-    def _dock_stop(self):
-        if self._dock_job is not None:
-            try:
-                self.win.after_cancel(self._dock_job)
-            except Exception:  # noqa: BLE001
-                pass
-            self._dock_job = None
-        self._collapsed = False
-        self._hover_since = self._leave_since = None
-
-    def _dock_poll(self):
-        """Buka saat kursor mendekat, gulung saat pergi -- dengan jeda agar tidak gelisah."""
-        self._dock_job = None
-        c = self.app.cfg
-        edge = c["dock_edge"]
-        if not edge or c["dock_hidden"] or not self.is_visible():
-            if edge and not c["dock_hidden"]:
-                self._dock_job = self.win.after(self.POLL_MS * 3, self._dock_poll)
-            return
-        px_, py_ = self.win.winfo_pointerxy()
-        x, y, w, h = self._rect_wh()
-        gx1, gy1, gx2, gy2 = dock.grip_rect(edge, x, y, w, h)
-        di_pegangan = gx1 - 4 <= px_ and px_ < gx2 + 4 and gy1 - 4 <= py_ and py_ < gy2 + 4
-        di_jendela = x <= px_ and px_ < x + w and y <= py_ and py_ < y + h
-        sibuk = self._dock_busy()
-        sekarang = time.monotonic()
-        if self._collapsed:
-            if di_pegangan and not sibuk:
-                if self._hover_since is None:
-                    self._hover_since = sekarang
-                elif self.HOVER_OPEN <= sekarang - self._hover_since:
-                    self._hover_since = None
-                    self._dock_expand()
-            else:
-                self._hover_since = None
-        else:
-            if di_jendela or sibuk or not c["dock_collapse"]:
-                self._leave_since = None
-            elif self._leave_since is None:
-                self._leave_since = sekarang
-            elif self.LEAVE_CLOSE <= sekarang - self._leave_since:
-                self._leave_since = None
-                self._dock_collapse()
-        self._dock_job = self.win.after(self.POLL_MS, self._dock_poll)
-
-    # ---------- sembunyi paksa ----------
-    def hide_force(self):
-        """Sembunyikan total: tanpa sliver dan tanpa reaksi kursor (pulihkan dari tray)."""
-        c = self.app.cfg
-        c["dock_hidden"] = True
-        c.save()
-        self._dock_stop()
-        if self._fade_job:
-            try:
-                self.win.after_cancel(self._fade_job)
-            except Exception:  # noqa: BLE001
-                pass
-            self._fade_job = None
-        self.win.withdraw()
-
-class Overlay(DockMixin):
+class Overlay:
     MIN_W, MIN_H = 380, 420
     DEF_W, DEF_H = 460, 560
     NAV = (("ai", "Tanya", "scan"), ("chat", "Chat", "chat"), ("convert", "Konversi", "convert"),
@@ -2612,9 +2408,6 @@ class Overlay(DockMixin):
         self.win.configure(bg=BORDER)  # garis tepi 1px
         self._drag = (0, 0)
         self._fade_job = self._dots_job = self._hide_job = self._copy_job = None
-        self._glide_job = self._dock_job = None
-        self._collapsed = False
-        self._hover_since = self._leave_since = None
         self._processing = False
         self.answer = ""
         self.raw_answer = ""
@@ -2797,7 +2590,6 @@ class Overlay(DockMixin):
         x = min(max(0, int(x)), sw - px(80))
         y = min(max(0, int(y)), sh - px(80))
         self.win.geometry(f"{w}x{h}+{x}+{y}")
-        self._dock_restore()
 
     # ---------- drag & resize ----------
     def _start_drag(self, e):
@@ -2813,8 +2605,6 @@ class Overlay(DockMixin):
 
     def persist(self):
         if not self.is_visible():
-            return
-        if self._dock_after_release():
             return
         c = self.app.cfg
         c["win_x"], c["win_y"] = self.win.winfo_x(), self.win.winfo_y()
@@ -3334,9 +3124,6 @@ class Overlay(DockMixin):
         return self.win.state() != "withdrawn"
 
     def show(self):
-        if self.app.cfg["dock_hidden"]:      # dipulihkan dari sembunyi paksa
-            self.app.cfg["dock_hidden"] = False
-            self.app.cfg.save()
         if self.is_visible():
             self.win.lift()
             return
@@ -3352,7 +3139,6 @@ class Overlay(DockMixin):
             self._glass_applied = True
             apply_window_glass(self.win, blur=bool(self.app.cfg["blur_enabled"]), border_hex=BORDER)
         self._fade(0.2, target)
-        self._dock_start()
 
     def _fade(self, a: float, target: float):
         a = min(target, a + 0.14)
@@ -3363,7 +3149,6 @@ class Overlay(DockMixin):
     def hide(self, persist: bool = True):
         if persist:
             self.persist()
-        self._dock_stop()
         self._cancel_autohide()
         if self._fade_job:
             self.win.after_cancel(self._fade_job)
@@ -3845,8 +3630,6 @@ class SettingsWindow:
         self._section("PERILAKU & PEMBARUAN")
         self.v_copy = tk.BooleanVar(value=bool(cfg["auto_copy"]))
         self._check("Salin jawaban otomatis ke clipboard", self.v_copy)
-        self.v_dock = tk.BooleanVar(value=bool(cfg["dock_collapse"]))
-        self._check("Gulung otomatis saat kursor menjauh (mode widget tepi)", self.v_dock)
         self.v_auto = tk.BooleanVar(value=bool(cfg["autostart"]))
         if sys.platform == "win32":
             self._check("Jalankan otomatis saat Windows start", self.v_auto)
@@ -4129,7 +3912,6 @@ class SettingsWindow:
             self.err.config(text="Ukuran font, auto-sembunyi, jeda, dan batas auto scan harus berupa angka.")
             return
         cfg["auto_copy"] = bool(self.v_copy.get())
-        cfg["dock_collapse"] = bool(self.v_dock.get())
         cfg["meeting_keywords"] = (self.v_meet_kw.get().strip()
                                    or meeting.keywords_text(meeting.DEFAULT_KEYWORDS))
         cfg["meeting_folder"] = self.v_meet_dir.get().strip()
@@ -4435,8 +4217,6 @@ class App:
             pystray.MenuItem("Chat (kirim file)…", put("open_chat")),
             pystray.MenuItem("Rekam rapat (Meet/Zoom)", put("meeting_toggle"),
                              checked=lambda item: bool(self.meeting_running)),
-            pystray.MenuItem("Sembunyikan total (tanpa widget)", put("dock_hide")),
-            pystray.MenuItem("Tampilkan widget tepi", put("dock_show")),
             pystray.MenuItem("Riwayat jawaban…", put("history")),
             pystray.MenuItem("Converter file…", put("open_convert")),
             pystray.MenuItem("Tulis ulang (parafrase / humanize)…", put("open_rewrite")),
@@ -4705,10 +4485,6 @@ class App:
             self.overlay.chatp.append_stream(ev[1])
         elif kind == "chat_phase":
             self.overlay.chatp.set_phase(ev[1])
-        elif kind == "dock_hide":
-            self.overlay.hide_force()
-        elif kind == "dock_show":
-            self.overlay.show()
         elif kind == "meeting_toggle":
             self.toggle_meeting()
         elif kind == "meeting_line":
