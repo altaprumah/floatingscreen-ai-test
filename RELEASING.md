@@ -37,6 +37,31 @@ siapa pun bisa mengekstraknya dari `.exe`. Pilihan:
 - Simpan kode di repo private dan unggah **hanya `FloatingAI.exe` + checksum + catatan** ke repo publik terpisah
   (mis. `floating-ai-releases`), lalu arahkan `GITHUB_REPO` di `floating_ai.py` ke repo publik itu.
 
+## Menjaga halaman Releases tetap rapi
+
+Halaman **Releases** adalah yang dilihat pengguna, jadi simpan hanya **versi tonggak**:
+
+- **versi terbaru** - dibaca fitur "Cek update" lewat `/releases/latest`,
+- **dua versi sebelumnya** - berjaga bila versi terbaru bermasalah,
+- **tonggak besar** - mis. awal seri (v3.0.0), perubahan tampilan/fitur besar.
+
+Rilis kecil di antaranya boleh dihapus **setelah** versi penggantinya stabil. **Tag git tetap
+-disimpan** sebagai jejak kode/audit; yang dihapus hanya objek Release beserta asetnya.
+
+Perintah (memakai token GitHub yang sudah tersimpan di kredensial git):
+
+```powershell
+# daftar rilis + id-nya
+Invoke-RestMethod -Headers $h "https://api.github.com/repos/<owner>/<repo>/releases?per_page=100"
+
+# hapus satu rilis beserta asetnya
+Invoke-RestMethod -Method Delete -Headers $h "https://api.github.com/repos/<owner>/<repo>/releases/<id>"
+```
+
+Penting: jangan menghapus rilis yang sedang menjadi `/releases/latest` sebelum ada penggantinya,
+karena fitur pembaruan otomatis membacanya.
+
+
 ## Jika tag salah
 
 ```bash
