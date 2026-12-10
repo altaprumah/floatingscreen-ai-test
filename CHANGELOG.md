@@ -5,6 +5,21 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.22.0] - 2026-12-10
+### Diubah - konsolidasi tahap 1 (kode lebih mudah dirawat)
+- **Enam fungsi Windows dipindah ke `winutil.py`**: `pretty_hotkey`, `enable_dpi_awareness`,
+  `set_no_capture` (kecualikan jendela dari screenshot), `apply_window_glass` (sudut membulat +
+  blur/acrylic), `_hex_bgr`, dan `trim_memory`.
+- Efek kaca kini membaca warna tepi langsung dari tema aktif (`theme.cur.border`), sehingga tetap
+  benar ketika tema diganti - bukan dari salinan global.
+- `floating_ai.py` **mengimpor ulang** nama-nama tersebut, jadi tidak ada satu pun pemanggilan
+  yang berubah: perilaku identik, hanya lokasi kode yang lebih rapi.
+### Catatan
+- Test baru `tests/test_winutil.py` (6 test). Total **160 test** lulus.
+- Tidak ada fitur baru pada rilis ini; tujuannya menyiapkan pemecahan berikutnya (panel UI,
+  pengaturan, tray) supaya penambahan fitur tidak menumpuk di satu berkas 5.600 baris.
+
+
 ## [3.21.0] - 2026-12-10
 ### Ditambahkan - penjaga kuota harian
 - **Hitung pemakaian per hari.** Setiap jawaban AI yang berhasil menambah penghitung
