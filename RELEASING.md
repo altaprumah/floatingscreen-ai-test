@@ -46,7 +46,7 @@ Halaman **Releases** adalah yang dilihat pengguna, jadi simpan hanya **versi ton
 - **tonggak besar** - mis. awal seri (v3.0.0), perubahan tampilan/fitur besar.
 
 Rilis kecil di antaranya boleh dihapus **setelah** versi penggantinya stabil. **Tag git tetap
--disimpan** sebagai jejak kode/audit; yang dihapus hanya objek Release beserta asetnya.
+disimpan** sebagai jejak kode/audit; yang dihapus hanya objek Release beserta asetnya.
 
 Perintah (memakai token GitHub yang sudah tersimpan di kredensial git):
 
