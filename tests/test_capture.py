@@ -41,5 +41,21 @@ class TestWindowRect(unittest.TestCase):
         self.assertIsNone(capture.window_rect(0))
 
 
+class TestMultiMonitor(unittest.TestCase):
+    def test_jendela_di_monitor_utama(self):
+        self.assertTrue(capture.mostly_inside((100, 100, 900, 700), 1280, 720))
+
+    def test_jendela_di_monitor_kedua_ditolak(self):
+        self.assertFalse(capture.mostly_inside((1300, 100, 2000, 700), 1280, 720))
+        self.assertFalse(capture.mostly_inside((-1900, 100, -1200, 700), 1280, 720))
+
+    def test_sebagian_besar_masih_diterima(self):
+        self.assertTrue(capture.mostly_inside((-50, 100, 800, 600), 1280, 720))
+
+    def test_kotak_tidak_valid(self):
+        self.assertFalse(capture.mostly_inside(None, 1280, 720))
+        self.assertFalse(capture.mostly_inside((10, 10, 10, 10), 1280, 720))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -58,7 +58,7 @@ from winutil import (apply_window_glass, enable_dpi_awareness, pretty_hotkey,
                      set_no_capture, trim_memory)
 
 # ============================== KONSTANTA ==============================
-__version__ = "3.22.0"
+__version__ = "3.22.1"
 # Repo GitHub tempat rilis dipublikasikan (dipakai fitur "Cek update").
 GITHUB_REPO = "altaprumah/floatingscreen-ai-test"
 
@@ -4036,6 +4036,7 @@ class App:
         self.history_win = None
         self.update_busy = False
         self._update_sha = None
+        self._quota_save_job = None
         self.conv_busy = False
         self.rw_busy = False
         self.quitting = False
@@ -4121,7 +4122,7 @@ class App:
             return
         self.tokens_session += n
         self.cfg["tokens_used"] = int(self.cfg["tokens_used"] or 0) + n
-        self._note_quota()
+        self._note_quota(int(usage.get("requests") or 1))
         self.overlay.refresh_engine()
 
     def record(self, kind: str, question: str, answer: str, mode: str = "", tokens: int = 0):
@@ -4832,12 +4833,12 @@ class App:
             time.sleep(0.12)
         try:
             raw = grab_screen()
-            if not area and capture.should_crop(self.cfg["capture_window"],
-                                              context_detect.get_active_window()):
-                win = context_detect.get_active_window()
-                if not context_detect.is_self_window(win):
-                    kotak = capture.clip_box(capture.window_rect(win.get("hwnd")),
-                                             raw.width, raw.height)
+            win = context_detect.get_active_window()      # satu panggilan: fokus tidak berubah
+            if not area and capture.should_crop(self.cfg["capture_window"], win,
+                                                context_detect.is_self_window(win)):
+                kotak = capture.window_rect(win.get("hwnd"))
+                if kotak and capture.mostly_inside(kotak, raw.width, raw.height):
+                    kotak = capture.clip_box(kotak, raw.width, raw.height)
                     if kotak:
                         potong = raw.crop(kotak)
                         raw.close()
@@ -5220,6 +5221,19 @@ class App:
             fn()
 
     # ---------- penjaga kuota harian ----------
+    def _quota_save_later(self):
+        """Tunda penyimpanan config (jangan tulis disk pada setiap jawaban)."""
+        if getattr(self, "_quota_save_job", None) is not None:
+            return
+        try:
+            self._quota_save_job = self.root.after(1500, self._quota_save_now)
+        except Exception:  # noqa: BLE001
+            self.cfg.save()
+
+    def _quota_save_now(self):
+        self._quota_save_job = None
+        self.cfg.save()
+
     def quota_text(self):
         """Ringkasan kuota hari ini (dipakai pada tooltip penghitung token)."""
         c = self.cfg
@@ -5229,13 +5243,13 @@ class App:
         return "Kuota hari ini: %d/%d terpakai, sisa %d" % (
             int(c["quota_used_today"]), int(c["quota_daily"]), sisa_x)
 
-    def _note_quota(self):
-        """Catat satu permintaan AI; beri peringatan lembut saat menipis atau habis."""
+    def _note_quota(self, requests=1):
+        """Catat permintaan AI (hedging bisa 2) dan simpan config secara tertunda."""
         c = self.cfg
         terpakai, hari = quota.reset_jika_ganti_hari(c.data)
-        c["quota_used_today"] = terpakai + 1
+        c["quota_used_today"] = terpakai + max(1, int(requests or 1))
         c["quota_date"] = hari
-        c.save()
+        self._quota_save_later()
         sisa_x = quota.sisa(c["quota_used_today"], c["quota_daily"])
         tingkat = quota.tingkat(sisa_x, c["quota_daily"])
         if tingkat == "habis" and not getattr(self, "_quota_warn_habis", False):

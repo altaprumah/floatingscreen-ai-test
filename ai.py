@@ -502,11 +502,13 @@ class Client:
         win = state["winner"]
         if win is not None and results[win] is not None:
             results[win].timings["hedge"] = hedged
+            results[win].usage["requests"] = 2 if hedged else 1
             _log_timing("stream", model, results[win], " (kembar)" if hedged else "")
             return results[win]
         for i in (0, 1):                        # tidak ada potongan teks: pakai hasil yang ada
             if results[i] is not None:
                 results[i].timings["hedge"] = hedged
+                results[i].usage["requests"] = 2 if hedged else 1
                 _log_timing("stream", model, results[i], " (tanpa teks)")
                 return results[i]
         for i in (0, 1):                        # utamakan error Gemini (pesannya jelas)

@@ -35,6 +35,25 @@ def clip_box(box, width, height, min_side=120):
     return (l, t, r, b)
 
 
+def mostly_inside(box, width, height, ratio=0.6):
+    """True bila sebagian besar kotak (mis. jendela) ada di dalam area layar.
+
+    Dipakai mencegah salah potong pada pengaturan multi-monitor: potret hanya diambil dari
+    monitor utama, sedangkan kotak jendela memakai koordinat layar virtual (bisa negatif).
+    """
+    if not box or width <= 0 or height <= 0:
+        return False
+    l, t, r, b = [int(v) for v in box]
+    luas = (r - l) * (b - t)
+    if luas <= 0:
+        return False
+    c = clip_box((l, t, r, b), width, height, min_side=1)
+    if c is None:
+        return False
+    dalam = (c[2] - c[0]) * (c[3] - c[1])
+    return (dalam / luas) >= ratio
+
+
 def should_crop(enabled, win, own_window=False):
     """Apakah potret sebaiknya dipotong ke jendela aktif?"""
     return bool(enabled) and bool(win) and bool(win.get("hwnd")) and not own_window

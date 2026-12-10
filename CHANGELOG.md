@@ -5,6 +5,23 @@ dan penomoran versi [Semantic Versioning](https://semver.org/lang/id/).
 
 ## [Belum dirilis]
 
+## [3.22.1] - 2026-12-11
+### Diperbaiki
+- **Scan layar di multi-monitor.** Potret hanya diambil dari monitor utama, sedangkan kotak jendela
+  memakai koordinat layar virtual - jendela di monitor kedua bisa terpotong dari area yang salah.
+  Sekarang crop hanya dilakukan bila sebagian besar jendela ada di monitor utama
+  (`capture.mostly_inside`); selain itu otomatis memakai potret layar penuh.
+- **Satu panggilan jendela aktif.** `start_ask` tidak lagi membaca jendela aktif dua kali, jadi
+  keputusan crop dan kotak yang dipotong pasti dari jendela yang sama.
+- **Hitungan kuota lebih akurat.** Permintaan cadangan (hedging) yang mengirim dua permintaan kini
+  dihitung **2**, bukan 1 (`usage["requests"]`).
+- **Config tidak lagi ditulis pada setiap jawaban.** Penyimpanan kuota ditunda 1,5 dtk dan
+  digabung, sehingga auto scan / rapat tidak memicu puluhan tulis disk.
+- Perintah palette "Apa yang baru" yang ternyata membuka panduan dihapus agar tidak menyesatkan.
+### Catatan
+- Test baru untuk `capture.mostly_inside` (4 test). Total **164 test** lulus.
+
+
 ## [3.22.0] - 2026-12-10
 ### Diubah - konsolidasi tahap 1 (kode lebih mudah dirawat)
 - **Enam fungsi Windows dipindah ke `winutil.py`**: `pretty_hotkey`, `enable_dpi_awareness`,

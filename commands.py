@@ -27,7 +27,6 @@ AKSI = (
     ("history", "Riwayat jawaban", "riwayat history catatan simpan", ""),
     ("settings", "Pengaturan", "pengaturan setelan api key model tema hotkey", ""),
     ("check_update", "Cek pembaruan", "update pembaruan versi baru", ""),
-    ("changelog", "Apa yang baru", "changelog versi baru catatan rilis", ""),
     ("guide", "Panduan penggunaan", "panduan bantuan onboarding cara pakai", ""),
     ("hide", "Sembunyikan jendela", "sembunyi tutup hide", ""),
     ("quit", "Keluar aplikasi", "keluar quit exit tutup program", ""),
